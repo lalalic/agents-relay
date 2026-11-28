@@ -326,6 +326,7 @@ pub fn task_update_request(
             field(task,"id")));
     }
     let mut candidate=task.clone();
+    if has_arg(args,"--reviewers"){candidate["reviewers"]=crate::task_reviewers::cli_override(arg(args,"--reviewers",""))?;}
     for (flag,key) in [
         ("--title","title"),("--project","projectName"),
         ("--agent","agentName"),("--parent","parentTaskId")

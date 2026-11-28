@@ -31,6 +31,12 @@ It replaces initial-delivery procedure with focused review-finding correction,
 not the original role or any mandatory gate. It is not an independently
 assignable Agent; existing routing and thread compatibility remain unchanged.
 
+Agent-owned independent review uses the effective `reviewers` list:
+Task array (including an empty array) replaces inherited Agent metadata.
+The trusted Model Worker prompt requires the configured reviewers through
+`review run --only-agents`, correction and re-review within the same Task.
+It does not create a Graph review receipt or bypass any enabled Job gate.
+
 ## Prompt structure
 
 | Surface | Contents | Authority |

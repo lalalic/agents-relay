@@ -4,6 +4,13 @@ The immutable canonical Git root identifies the Job. SQLite owns Job, Plan, Task
 
 A reviewed objective precedes ordinary Job creation; optional Planner creates the minimal independently owned Tasks. A design Task is conditional on real architectural need; accepted design becomes part of the durable objective. Task dependencies govern execution order, while parentTaskId governs semantic ownership. Declared Neo Project runs alone use the validated Coordinator DAG path. Do not add Plan/Coordinator/review Tasks merely for ceremony.
 
+At initial Plan apply, an explicitly review-enabled Job with exactly one new
+source Implementation Task and no other work may delegate Final Review to the
+Task: set `reviewEnabled: false` and `task.reviewers: [job-acceptance-reviewer]`
+in the same transaction. The Task invokes ordinary Outcome Review; the
+unchanged no-review Planner/merge lifecycle applies. A later Plan adding work
+restores Job Final Review unless the user explicitly changed the policy.
+
 Independent Final Review is bound to the immutable target. Attributed findings route to targeted revisions; ambiguous ownership uses focused replanning. Local Git completion does not depend on optional origin publication.
 
 Implementation: `rust/src/relay_create.rs`, `job_actions.rs`, `planner.rs`, `planner_runtime.rs`, `task_actions.rs`, `dag_task_runtime.rs`, `reconciler_review.rs`, `local_git_merge.rs`. Validate source and current CLI help before assuming exact fields or behavior.

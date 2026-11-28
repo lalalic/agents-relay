@@ -8,9 +8,9 @@ use crate::{
 use std::path::Path;
 use serde_json::{json, Value};
 
-const CANONICAL_EDITABLE: [&str; 16] = [
+const CANONICAL_EDITABLE: [&str; 17] = [
     "priority","storySize","projectName","agentName","agentGraph",
-    "parentTaskId","dependencies","capabilities","workerRequirements",
+    "parentTaskId","dependencies","capabilities","workerRequirements","reviewers",
     "adapter","chatgptTabClosePolicy","input","attachments",
     "routing","timeoutMs","maxAttempts",
 ];
@@ -54,6 +54,7 @@ where Transition: FnMut(&mut Value, &str) -> bool {
             }
         }
     }
+    crate::task_reviewers::validate_override(&next)?;
     if next.get("dependencies").and_then(Value::as_array)
         .is_some_and(|deps| deps.iter().any(|id| id.as_str() == Some(task_id))) {
         return Err("Task cannot depend on itself".into());

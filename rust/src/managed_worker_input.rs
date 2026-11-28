@@ -163,6 +163,16 @@ where
         .or_else(|| crate::runtime_resources::native_cli().ok().map(|p| p.to_string_lossy().into_owned()));
     let environment = json!(std::env::vars().collect::<std::collections::HashMap<_,_>>());
     let event_runtime = crate::events_bus_runtime::resolve_events_bus_runtime(&environment)?;
+    let reviewers = crate::task_reviewers::effective(task, &selected["metadata"])?;
+    let mut runtime_policy = policy.system;
+    if !reviewers.is_empty() {
+        runtime_policy.push_str(&format!(
+            "\n\n<agent-owned-review>\nEffective reviewers: {}. Before successful completion, follow the shared worker-self-review Contract and invoke the Prompt-pinned Relay CLI: review run --only-agents {} --project-path EXECUTION_CHECKOUT --prompt-file ABSOLUTE_REQUEST. Provide the Task scope, Job objective, exact result/version (for source work, base and committed head), and real validation evidence. Correct actionable findings in this same Task; rerun affected and mandatory checks, and request a fresh review of the revised result until PASS. Resolve BLOCKED or report failure. Record the actual verdict and evidence in the durable result. Do not create Review/Revision Tasks or emit Graph Final Review events.\n</agent-owned-review>",
+            reviewers.join(", "), reviewers.join(",")
+        ));
+    } else if task.get("reviewers").is_some() {
+        runtime_policy.push_str("\n\n<agent-owned-review>Effective reviewers: none (Task override). Other mandatory self-review, human and Job gates remain unchanged.</agent-owned-review>");
+    }
     let input = json!({
         "relayCli":cli,"eventApi":event_runtime["apiUrl"],
         "executionBootstrap":crate::agent_context::execution_bootstrap_enabled(&selected["metadata"])?,
@@ -171,7 +181,7 @@ where
         "references":selected_refs,
         "requiredSkillNames":crate::agent_context::required_skill_names(&selected["metadata"])?,
         "projectPath":project_root,
-        "trustedRuntimePolicy":policy.system,
+        "trustedRuntimePolicy":runtime_policy,
         "startupContracts":policy.provenance,
         "taskTitle":task["title"],
         "dagNode":task.get("dagNode"),"gitDeliveryRequired":task["gitDeliveryRequired"],

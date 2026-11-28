@@ -37,6 +37,10 @@ impl PlannerFinishPorts for Local{
     fn execution_context(&mut self,_job:&Value,_plan:&Value)->Result<Value,String>{
         Ok(json!({}))
     }
+    fn registered_workers(&mut self)->Result<Vec<Value>,String>{
+        Ok(vec![json!({"workerId":"codex-fixture","adapter":"codex","runtime":"codex",
+            "capabilities":["model"],"availability":"online"})])
+    }
     fn emit(&mut self,event:&Value)->Result<(),String>{
         self.emitted.push(event.clone());Ok(())
     }
@@ -241,4 +245,44 @@ fn manual_plan_quota_recovery_preserves_round_and_logical_attempt_budget(){
     assert_eq!(after["plans"][0]["status"],"FAILED");
     assert_eq!(after["plans"][0]["attempt"],1);
     drop(host);std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn initial_plan_delegates_final_review_atomically_and_preserves_explicit_no_review() {
+    let graph=Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow");
+    for (review_enabled, count) in [(true,1),(false,1),(true,2)] {
+        let (root,mut host)=fixture();
+        host.store.mutate_job("41",|mut job|{
+            job["reviewEnabled"]=json!(review_enabled);
+            job["tasks"]=json!([]);
+            Ok(job)
+        }).unwrap();
+        let specs=(0..count).map(|i| json!({"id":format!("fix-{i}"),
+            "title":"Implement source changes and verify behavior",
+            "input":"Implement and validate the assigned objective", "agentName":if i==0 {"implementation"} else {"editor"},
+            "output":{"kind":"task_pr"},"storySize":"M"})).collect::<Vec<_>>();
+        let proposal=json!({"objective_status":"in_progress",
+            "assessment":"Implementation is required", "next_tasks":specs});
+        finish_planner(&mut host,&graph,"41","plan-1",Some("exec-1"),
+            None,Some(&proposal),true).unwrap();
+        let job=host.load("41").unwrap();
+        let delegated=review_enabled && count==1;
+        assert_eq!(job["reviewEnabled"],review_enabled && !delegated);
+        if delegated {
+            assert_eq!(job["delegatedFinalReviewTaskId"],job["tasks"][0]["id"]);
+            assert_eq!(job["tasks"][0]["reviewers"],json!(["job-acceptance-reviewer"]));
+            assert_eq!(job["plans"][0]["plannerResult"]["next_tasks"][0]["reviewers"],
+                json!(["job-acceptance-reviewer"]));
+        } else {
+            assert!(job.get("delegatedFinalReviewTaskId").is_none());
+            assert!(job["tasks"].as_array().unwrap().iter().all(|t|t.get("reviewers").is_none()));
+        }
+        let writes=host.mutations.load(Ordering::SeqCst);
+        finish_planner(&mut host,&graph,"41","plan-1",Some("exec-1"),
+            None,Some(&proposal),true).unwrap();
+        assert_eq!(host.mutations.load(Ordering::SeqCst),writes);
+        assert_eq!(host.load("41").unwrap(),job);
+        drop(host);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

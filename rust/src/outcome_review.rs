@@ -34,7 +34,7 @@ pub fn parse_outcome_review_args(args: &[String], cwd: &Path) -> Result<Value, S
         let flag = &args[i];
         if !matches!(
             flag.as_str(),
-            "--prompt" | "--prompt-file" | "--agents" | "--project-path" | "--output"
+            "--prompt" | "--prompt-file" | "--agents" | "--only-agents" | "--project-path" | "--output"
         ) || args
             .get(i + 1)
             .is_none_or(|v| v.is_empty() || v.starts_with("--"))
@@ -47,9 +47,12 @@ pub fn parse_outcome_review_args(args: &[String], cwd: &Path) -> Result<Value, S
     if opts.contains_key("prompt") == opts.contains_key("prompt-file") {
         return Err("review run requires exactly one of --prompt or --prompt-file".into());
     }
-    let mut reviewers = vec!["reviewer".to_owned()];
-    let mut seen = HashSet::from(["reviewer".to_string()]);
-    if let Some(s) = opts.get("agents") {
+    if opts.contains_key("agents") && opts.contains_key("only-agents") {
+        return Err("Choose --agents or --only-agents".into());
+    }
+    let mut reviewers = if opts.contains_key("only-agents") { vec![] } else { vec!["reviewer".to_owned()] };
+    let mut seen: HashSet<String> = reviewers.iter().cloned().collect();
+    if let Some(s) = opts.get("only-agents").or_else(|| opts.get("agents")) {
         for name in s.split(',').filter(|s| !s.is_empty()) {
             if name.is_empty()
                 || !name.starts_with(|c: char| c.is_ascii_lowercase())
@@ -64,6 +67,7 @@ pub fn parse_outcome_review_args(args: &[String], cwd: &Path) -> Result<Value, S
             }
         }
     }
+    if reviewers.is_empty() { return Err("Review requires at least one reviewer".into()); }
     let project = resolve(cwd, opts.get("project-path").copied().unwrap_or("."));
     let prompt = if let Some(p) = opts.get("prompt-file") {
         let path = resolve(&project, p);
@@ -227,7 +231,11 @@ where Route:FnMut(&str,&Path,&Path,&Path,&[Value])->Result<Value,String>{
         let parsed: Value=crate::native_codex_thread::detached_provider_recovery(
             |excluded|route_agent(&reviewer,project,workspace_root,relay_root,excluded),
             |route|{
-                let argv=outcome_review_codex_args(project,route)?;
+                let mut argv=outcome_review_codex_args(project,route)?;
+                let schema=relay_root.join("agents/outcome-review.schema.json").canonicalize()
+                    .map_err(|e|format!("Outcome Review schema unavailable: {e}"))?;
+                let index=argv.iter().position(|arg|arg=="--output-schema").ok_or("Missing review schema flag")?;
+                argv[index+1]=schema.to_string_lossy().into_owned();
                 let output = std::process::Command::new(codex_bin)
                     .args(&argv).current_dir(project)
                     .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
@@ -369,6 +377,18 @@ pub fn outcome_review_exit_code(result: &Value) -> i32 {
 mod tests {
     use super::*;
     #[test]
+    fn exact_reviewers_do_not_implicitly_add_generic_reviewer() {
+        let cwd=Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (flag,expected) in [
+            ("--agents",json!(["reviewer","job-acceptance-reviewer"])),
+            ("--only-agents",json!(["job-acceptance-reviewer"])),
+        ] {
+            let args=["--prompt","Verify result",flag,"job-acceptance-reviewer"]
+                .into_iter().map(str::to_owned).collect::<Vec<_>>();
+            assert_eq!(parse_outcome_review_args(&args,cwd).unwrap()["reviewers"],expected);
+        }
+    }
+    #[test]
     fn cli_rejects_unknown() {
         assert_eq!(
             parse_outcome_review_args(&["--bad".into(), "x".into()], Path::new("/tmp"))
@@ -406,6 +426,8 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&builtin).unwrap();
         std::fs::create_dir_all(&home).unwrap();
+        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
+            .join("agents/outcome-review.schema.json"),builtin.join("outcome-review.schema.json")).unwrap();
         std::fs::write(builtin.join("outcome-reviewer.agent.md"),
             "---\nname: outcome-reviewer\nmodel: zai/glm-5.3-flash\nreasoning: high\n---\n# Reviewer\nInspect evidence").unwrap();
         std::fs::write(home.join("config.toml"),
@@ -447,6 +469,9 @@ mod tests {
             "model_provider=\"zai\"","model_reasoning_effort=\"high\""]{
             assert!(args.contains(flag),"Missing route flag {flag}: {args}");
         }
+        assert!(args.contains(&format!("--output-schema\n{}\n",
+            builtin.join("outcome-review.schema.json").canonicalize().unwrap().display())));
+        assert!(!project.join("agents/outcome-review.schema.json").exists());
         assert!(prompt.contains("# Reviewer"));
         assert!(prompt.contains("Read the requirements"));
         std::fs::remove_dir_all(root).unwrap();

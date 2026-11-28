@@ -37,7 +37,7 @@ fn codex_profiles_resolve_same_inherited_contract_and_checkout() {
     for name in ["editor", "publisher"] {
         fs::write(
             parent.join(format!("agents/{name}.agent.md")),
-            format!("---\nname: {name}\n---\n# PARENT {name} CONTRACT\n"),
+            format!("---\nname: {name}\nreviewers:\n  - global-only\n---\n# PARENT {name} CONTRACT\n"),
         )
         .unwrap();
         fs::write(
@@ -114,6 +114,17 @@ fn codex_profiles_resolve_same_inherited_contract_and_checkout() {
         assert!(!prompt.contains("PROJECT editor CONTRACT"));
         assert!(!prompt.contains("PARENT editor CONTRACT"));
     }
+    assert!(cl.system.contains("Effective reviewers: global-only"));
+    assert!(cl.system.contains("review run --only-agents global-only"));
+    job["tasks"][0]["reviewers"] = json!(["publisher"]);
+    let override_prompt = native_codex_managed_prompt(&db, &job, &job["tasks"][0], &checkout, &roots).unwrap();
+    assert!(override_prompt.system.contains("Effective reviewers: publisher"));
+    assert!(!override_prompt.system.contains("review run --only-agents global-only"));
+    job["tasks"][0]["reviewers"] = json!([]);
+    let cleared = native_codex_managed_prompt(&db, &job, &job["tasks"][0], &checkout, &roots).unwrap();
+    assert!(cleared.system.contains("Effective reviewers: none (Task override)"));
+    assert!(!cleared.system.contains("review run --only-agents global-only"));
+    job["tasks"][0].as_object_mut().unwrap().remove("reviewers");
     // A targeted revision retains specialist inheritance and the completion
     // contract; its trusted procedure also reaches a resumed Codex turn.
     assert!(!cl.system.contains("# Revision Agent"));

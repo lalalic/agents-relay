@@ -138,7 +138,7 @@ same Builder message targeting the other transports, not a live delivery."######
         r##########"Use review run for Agent-owned outcome review, review job for final review, or review interactive for host-owned human review.
 
 Outcome: agents-relay review run --prompt-file PATH --agents video-director,market --project-path DIR [--output PATH]
-The generic Outcome Reviewer is implicit. Exit 0=PASS, 10=CHANGE_REQUIRED, 20=BLOCKED. The caller owns repair and re-review.
+The generic Outcome Reviewer is implicit unless --only-agents is used. Exit 0=PASS, 10=CHANGE_REQUIRED, 20=BLOCKED. The caller owns repair and re-review.
 
 Request a new SHA-bound reviewer turn through the existing Relay lifecycle.
 
@@ -160,9 +160,9 @@ Exit 0 on PASS, 1 on schema mismatch or invalid input. Returns JSON { valid, err
     ),
     (
         r##########"review run"##########,
-        r##########"Evaluate the calling Agent's requested outcome inside its Worker. A generic Outcome Reviewer runs by default; --agents adds comma-separated professional roles found in the project or shared agent catalog. Does not create Relay Tasks or trigger Final Review.
+        r##########"Evaluate the calling Agent's requested outcome inside its Worker. A generic Outcome Reviewer runs by default; --agents adds comma-separated professional roles found in the project or shared agent catalog. Use --only-agents to invoke exactly the listed roles. Does not create Relay Tasks or trigger Final Review.
 
-Usage: agents-relay review run (--prompt TEXT | --prompt-file PATH) [--project-path DIR] [--agents role,role] [--output PATH]
+Usage: agents-relay review run (--prompt TEXT | --prompt-file PATH) [--project-path DIR] [--agents role,role | --only-agents role,role] [--output PATH]
 
 Job-create Preflight (see skills/agents-relay/contracts/task-job-contract.md):
   agents-relay review run --agents job-acceptance-reviewer --project-path DIR --prompt "Preflight-review DIR/spec.md against the original request included in it; check requirements and acceptance criteria"
@@ -431,6 +431,8 @@ Example:
         r##########"Manage durable cross-Job blocker dependencies.
 
 Usage:
+Optional reviewer override: --reviewers NAME,NAME (or --reviewers [] to clear).
+Optional reviewer override: --reviewers NAME,NAME (or --reviewers [] to clear).
   agents-relay blocker <add|resolve|show> [options]
 
 The blocker Job owns reverse `unblocks` references. `add` registers a failed/blocked dependent task. `resolve` is the explicit verified-resolution path; merge-mode blockers resolve against the blocker Job’s authoritative local merge."##########,

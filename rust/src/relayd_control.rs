@@ -352,6 +352,7 @@ pub fn workspace_control<B:WorkspaceControlBackend>(
                 if job["state"]!="DRAFT" && value!=&job["interactiveReviewEnabled"] {return Err("Interactive Review policy may only change on DRAFT Jobs".into());}
             }
             let mut next=job.clone();
+            if patch.get("reviewEnabled").is_some(){next.as_object_mut().unwrap().remove("delegatedFinalReviewTaskId");}
             for (key,value) in patch.as_object().into_iter().flatten(){
                 if allowed.contains(&key.as_str()){
                     if key=="routingPreferences" {

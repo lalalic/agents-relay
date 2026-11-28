@@ -17,7 +17,7 @@ pub fn execution_bootstrap_enabled(metadata: &Value) -> Result<bool, String> {
     }
 }
 
-fn list(metadata: &Value, key: &str) -> Result<Vec<String>, String> {
+pub(crate) fn list(metadata: &Value, key: &str) -> Result<Vec<String>, String> {
     let Some(raw) = metadata.get(key).filter(|v| !v.is_null()) else {
         return Ok(vec![]);
     };

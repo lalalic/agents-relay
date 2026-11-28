@@ -80,6 +80,15 @@ agents-relay task list --repo LOCAL_ROOT_NAME --id JOB_ID
 
 `job.repository` is the local Git root directory name and `job.projectRoot` is its immutable canonical path. Every Neo Project (`vlog`, `toyalive-3d`, etc.) has an independent Git root; no `job.projectPath` field exists. Remote owner/repository metadata is not part of Job identity. Use returned Job IDs. Omit `--initial-plan` for DRAFT-only or Coordinator Graph work. Local Git is the source of truth for review and merge; GitHub authentication and PRs are not part of Job execution.
 
+At initial `plan apply`, a Job with Final Review enabled and exactly one new
+source Implementation Task (no other work) delegates the review to that Task
+by setting `reviewEnabled: false` and Task `reviewers: [job-acceptance-reviewer]`.
+Normal no-review Planner/merge rules apply; later planned additional work
+restores the original Job review policy. Explicit Job review edits take precedence.
+Agent defaults and Task overrides are defined in `contracts/agent-contract.md`;
+`review run --only-agents NAME,NAME` runs exactly those reviewers, while
+`--agents` retains its existing generic-plus-specialists semantics.
+
 New Job repositories must be discoverable independent Git roots under the configured Workspace root (default `~/Workspace/`), outside hidden directories such as `.worktrees/`. For isolated replay, clone there; if creation reports “repository is not authorized,” check discovery first, not a Codex allowlist.
 
 Read `contracts/task-job-contract.md` before authoring or changing Jobs or Tasks and `contracts/orchestrator-workflows.md` when handling initial planning, P0/self Jobs, or merge/delivery boundaries. For content work, load the active Neo Project rules, its Agent Graph if present, and the relevant stage contracts—not a presumed universal production sequence.

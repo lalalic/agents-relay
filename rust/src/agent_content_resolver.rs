@@ -182,13 +182,22 @@ fn metadata_from_raw(raw: &str) -> Map<String, Value> {
     let field=Regex::new(r"^([A-Za-z0-9_-]+):[\x09-\x0D\x20\u{00A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}]*(.*)$").expect("fixed scalar metadata");
     let mut metadata = Map::new();
     if let Some(capture) = front.captures(raw) {
-        for line in capture[1].split('\n') {
-            let line = line.strip_suffix('\r').unwrap_or(line);
+        let mut lines = capture[1].lines().peekable();
+        while let Some(line) = lines.next() {
             if let Some(value) = field.captures(line) {
-                metadata.insert(
-                    value[1].to_string(),
-                    json!(strip_one_quote(trim_js(&value[2]))),
-                );
+                let key = &value[1];
+                let raw = strip_one_quote(trim_js(&value[2]));
+                let mut value = raw.to_owned();
+                if key == "reviewers" && raw.is_empty() {
+                    let mut entries = Vec::new();
+                    while let Some(next) = lines.peek() {
+                        let Some(entry) = next.trim_start().strip_prefix("- ") else { break; };
+                        entries.push(entry.trim().to_owned());
+                        lines.next();
+                    }
+                    if !entries.is_empty() { value = format!("[{}]", entries.join(", ")); }
+                }
+                metadata.insert(key.to_string(), json!(value));
             }
         }
     }

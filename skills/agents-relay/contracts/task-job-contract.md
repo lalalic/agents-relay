@@ -104,6 +104,14 @@ Planner rounds are rejected by the Planner Graph. A historical terminal Plan
 does not override a successful Coordinator DAG; an active Plan still fences
 Job completion.
 
+### Agent-owned reviewers
+
+Optional Task `reviewers` is an array of independent reviewer Agent names.
+Absent inherits the effective Agent default; an empty array clears it.
+Use `--reviewers NAME,NAME` or `--reviewers []` on Task create/update.
+The Relay Agent Definition Contract owns the selection and Model Worker
+review procedure. It does not change the Task lifecycle or Job merge gate.
+
 ### Task input vs result
 
 A Task input records **what is known and what has already been decided before execution**. A Task result records **what execution discovered and what was actually done**.

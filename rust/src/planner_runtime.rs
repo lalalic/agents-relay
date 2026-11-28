@@ -133,7 +133,8 @@ pub fn settlement_result(
         return Err("Stale Planner execution cannot apply Plan".into());
     }
     let mut candidate = job.clone();
-    let normalized = parse_planner_result(planner_result)?;
+    let mut normalized = parse_planner_result(planner_result)?;
+    crate::task_reviewers::apply_plan_policy(&mut candidate, &mut normalized);
     validate_planner_progress(&candidate, &normalized)?;
     let next = normalized
         .get("next_tasks")

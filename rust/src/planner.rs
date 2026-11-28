@@ -326,6 +326,7 @@ pub fn parse_planner_result(value:&Value)->Result<Value,String>{
             "Planner next_tasks[{i}].timeoutMs is invalid"));}
         let resolution=validate_resolution(task.get("resolution"),
             &format!("next_tasks[{i}].resolution"))?;
+        crate::task_reviewers::validate_override(task)?;
         let mut normalized=task.clone();
         normalized["title"]=json!(title);
         normalized["input"]=json!(input);

@@ -120,6 +120,7 @@ pub mod agent_prompt_builder;
 pub mod declared_contract_loader;
 pub mod prompt_bootstrap;
 pub mod agent_context;
+pub mod task_reviewers;
 
 // Direct Node src/agent-content-resolver.ts implementation.
 pub mod agent_content_resolver;

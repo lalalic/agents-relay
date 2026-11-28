@@ -14,6 +14,7 @@ fn dependencies_satisfied(job: &Value, deps: &[String]) -> bool {
     })
 }
 fn validate_task_requirements(value: &Value) -> Result<(), String> {
+    crate::task_reviewers::validate_override(value)?;
     if value["adapter"] == "orchestrator" {
         return Err("New Tasks cannot use the Relay-internal orchestrator adapter; declare worker requirements and let Execution Router select the route".into());
     }

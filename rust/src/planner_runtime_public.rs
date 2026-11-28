@@ -112,6 +112,8 @@ fn apply_candidate(
     let Some(planned)=fresh else{return Err("Plan missing inside SQLite mutation".into())};
     let mut candidate=current.clone();
     let parsed=raw;
+    let mut normalized=normalized.clone();
+    crate::task_reviewers::apply_plan_policy(&mut candidate,&mut normalized);
     let specs=normalized.get("next_tasks").and_then(Value::as_array)
         .cloned().unwrap_or_default();
     let cleanup=normalized.get("history_cleanup").and_then(Value::as_array)

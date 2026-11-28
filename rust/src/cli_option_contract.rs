@@ -14,6 +14,8 @@ pub fn validate_cli_options(args: &[String]) -> Result<(), String> {
         "--agent-graph-file",
         "--agent-id",
         "--agents",
+        "--only-agents",
+        "--reviewers",
         "--args-file",
         "--artifact",
         "--attachments",

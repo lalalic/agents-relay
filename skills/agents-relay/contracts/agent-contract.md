@@ -184,8 +184,9 @@ referenced by Planner, not an automatically loaded Contract.
 ## Canonical Agent metadata schema
 
 All Relay and Neo Project Agent frontmatter must follow this **single
-authoritative schema**. Neo Project `type`, `inputs`, `outputs` and
-`reviewers` describe project-domain handoffs, not Relay execution types.
+authoritative schema**. Neo Project `type`, `inputs` and `outputs` describe
+project-domain handoffs. Agent-owned independent `reviewers` belong to Relay,
+not a Project-specific contract.
 
 | Field | Meaning |
 | --- | --- |
@@ -193,6 +194,7 @@ authoritative schema**. Neo Project `type`, `inputs`, `outputs` and
 | `extends`, `mode`, `sections` | Normal explicit Agent inheritance and section composition |
 | `skills`, `model` | Advisory Skill or Router preferences |
 | `reasoning` | Explicit turn effort (Task > Job > Agent > selected route) |
+| `reviewers` | Default independent Outcome Reviewer Agent names; optional Task `reviewers` array replaces the list (including empty). |
 | `required_skills` | Skill **names** only; Agent resolves them through Harness Skills List and reads SKILL.md when needed |
 | `execution_bootstrap` | Optional inherited boolean, default `true`; `false` omits generated execution commands, preserving binding, mandatory Contracts and lifecycle obligations. Use owning Skills when disabled. |
 | `contexts` | At most one explicitly selected native `AGENTS.md` / `CLAUDE.md` file, loaded below trusted Contracts |
@@ -207,6 +209,16 @@ Use inline lists (`contexts: [AGENTS.md]`,
 Contract filenames are required; no `#section` selectors or SHA content
 validation. Omitted child fields inherit a parent's declarations; `[]`
 explicitly clears only Agent-owned inherited dependencies.
+
+**Agent-owned reviewers.** Declare `reviewers: [director, qa]`; existing
+multi-line reviewer lists remain supported. Omitted Task override inherits
+the effective Agent list; `reviewers: []` disables that list; a nonempty array
+replaces it. Model Workers receive the effective list in trusted instructions
+and use `review run --only-agents` inside the same Task before completion.
+Script executors retain their existing script-owned review behavior; this
+change supplies the automatic review loop to Model Workers only.
+This is not a new Graph Task or Job Final Review verdict. Existing mandatory
+self-review, interactive review and other gates remain independent.
 
 **Directory Context is role-owned, not implied by Task execution.**
 Built-in Implementation and Planner declare

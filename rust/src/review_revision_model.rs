@@ -238,7 +238,7 @@ fn record_revision_request_inner(
             "result":null,"error":null,"continuation":null,"continuationDeliveredAt":null,
             "createdAt":now,"updatedAt":now,
         });
-        for key in ["projectName", "workerRequirements", "adapter", "timeoutMs"] {
+        for key in ["projectName", "workerRequirements", "adapter", "timeoutMs", "reviewers"] {
             put_optional(&mut value, key, &owner, key);
         }
         // The completed Task remains immutable. Its targeted Revision is a

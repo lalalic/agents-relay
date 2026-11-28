@@ -7,6 +7,7 @@ const FIELDS: &[&str] = &[
     "input",
     "output",
     "review",
+    "reviewers",
     "priority",
     "storySize",
     "projectName",

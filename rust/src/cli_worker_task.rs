@@ -176,6 +176,7 @@ fn task_from_args_inner(
             fields[key]=json!(value);
         }
     }
+    if has_arg(args,"--reviewers"){fields["reviewers"]=crate::task_reviewers::cli_override(arg(args,"--reviewers",""))?;}
     if fields.get("parentTaskId").is_none(){fields["parentTaskId"]=Value::Null;}
     create_task_entity(graph_directory,job,&fields,has_arg(args,"--draft"),now)
 }
