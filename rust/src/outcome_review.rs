@@ -142,17 +142,14 @@ pub fn combine_outcome_reviews(reviews: &[Value]) -> Value {
 /// the verdicts. Exit-code mapping is applied by run_outcome_review_*.
 /// Standalone Outcome Review uses the same Codex permissions as every other
 /// Relay role, while retaining its own JSON schema and reviewer contract.
-pub fn outcome_review_codex_args(project:&Path,route:&Value,relay_root:&Path)->Result<Vec<String>,String>{
+pub fn outcome_review_codex_args(project:&Path,route:&Value)->Result<Vec<String>,String>{
     let selected=route.get("routing").filter(|v|v.is_object())
         .ok_or("Outcome Reviewer requires an Execution Router selection")?;
     let mut args=crate::codex_permissions::exec_args(true);
     args.extend(crate::native_codex_thread::codex_route_arguments(selected)?);
-    let schema=relay_root.join("agents/outcome-review.schema.json").canonicalize()
-        .map_err(|error|format!("Outcome Review schema unavailable: {error}"))?;
-    if !schema.is_file(){return Err("Outcome Review schema is not a file".into());}
     args.extend([
         "--ephemeral".into(),"--skip-git-repo-check".into(),
-        "--output-schema".into(),schema.to_string_lossy().into_owned(),
+        "--output-schema".into(),"agents/outcome-review.schema.json".into(),
         "-C".into(),project.to_string_lossy().to_string(),"-".into(),
     ]);
     Ok(args)
@@ -230,7 +227,7 @@ where Route:FnMut(&str,&Path,&Path,&Path,&[Value])->Result<Value,String>{
         let parsed: Value=crate::native_codex_thread::detached_provider_recovery(
             |excluded|route_agent(&reviewer,project,workspace_root,relay_root,excluded),
             |route|{
-                let argv=outcome_review_codex_args(project,route,relay_root)?;
+                let argv=outcome_review_codex_args(project,route)?;
                 let output = std::process::Command::new(codex_bin)
                     .args(&argv).current_dir(project)
                     .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
@@ -382,14 +379,13 @@ mod tests {
     #[test]
     fn standalone_reviewer_requires_router_and_applies_exact_selected_profile(){
         let cwd=Path::new("/tmp/review");
-        let package=Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        assert!(outcome_review_codex_args(cwd,&json!({}),package).is_err());
+        assert!(outcome_review_codex_args(cwd,&json!({})).is_err());
         assert!(outcome_review_codex_args(cwd,
-            &json!({"routing":{"provider":"zai"}}),package).is_err());
+            &json!({"routing":{"provider":"zai"}})).is_err());
         let args=outcome_review_codex_args(cwd,&json!({"routing":{
             "provider":"zai","profile":"zai","model":"glm-5.3-flash",
             "reasoning":"high","decidedBy":"execution-router:jev"
-        }}),package).unwrap();
+        }})).unwrap();
         assert!(args.windows(2).any(|pair|pair==["-p","zai"]));
         assert!(args.windows(2).any(|pair|pair==["-m","glm-5.3-flash"]));
         assert!(args.windows(2).any(|pair|pair==["-c","model_provider=\"zai\""]));
@@ -410,8 +406,6 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&builtin).unwrap();
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
-            .join("agents/outcome-review.schema.json"),builtin.join("outcome-review.schema.json")).unwrap();
         std::fs::write(builtin.join("outcome-reviewer.agent.md"),
             "---\nname: outcome-reviewer\nmodel: zai/glm-5.3-flash\nreasoning: high\n---\n# Reviewer\nInspect evidence").unwrap();
         std::fs::write(home.join("config.toml"),
@@ -453,9 +447,6 @@ mod tests {
             "model_provider=\"zai\"","model_reasoning_effort=\"high\""]{
             assert!(args.contains(flag),"Missing route flag {flag}: {args}");
         }
-        assert!(args.contains(&format!("--output-schema\n{}\n",
-            builtin.join("outcome-review.schema.json").canonicalize().unwrap().display())));
-        assert!(!project.join("agents/outcome-review.schema.json").exists());
         assert!(prompt.contains("# Reviewer"));
         assert!(prompt.contains("Read the requirements"));
         std::fs::remove_dir_all(root).unwrap();

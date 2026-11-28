@@ -46,27 +46,6 @@ Follow the mandatory worker self-review loop in
 actionable finding, then review the entire revised result again until the last
 review needs no changes. Report all review/validation evidence in the result.
 
-For a Job explicitly created with `--no-review` whose sole Implementation
-Task owns the whole Job objective, use the existing Final Reviewer as a
-standalone Outcome Reviewer before completion. Confirm the current Job policy
-and Task scope once using the bound Relay CLI (`job show --id JOB_ID`); do not
-disable a configured Final Review or duplicate it.
-
-- After implementation, self-review, tests and the source commit, prepare a
-  temporary review request outside the checkout with the complete Job objective,
-  Task requirements, exact committed head/base, and actual validation evidence.
-  Run `agents-relay review run --agents job-acceptance-reviewer --project-path
-  "$PWD" --prompt-file ABSOLUTE_REQUEST` using the Prompt-pinned CLI and managed
-  checkout. Request independent inspection of that exact committed result,
-  not Job preflight or Graph-owned Final Review.
-- On CHANGE_REQUIRED, correct only actionable findings in this same Task/thread,
-  batch fixes, rerun affected and mandatory checks, commit, and call review
-  again on the new head. On BLOCKED or invocation failure, resolve the concrete
-  blocker or report failure. Never substitute self-approval for a real PASS.
-- Complete only after PASS on the unchanged clean final head; record the review
-  verdict, head, findings/fixes and validation evidence in the durable result.
-  Do not create Review/Revision Tasks or emit Final Review events.
-
 Use the bound Execution Bootstrap when enabled, otherwise use the owning Skills. Follow the shared Contracts. Publish the required
 canonical `task.started` event before doing work, then exactly one terminal task
 event after the declared output is durable. Use the exact execution source
