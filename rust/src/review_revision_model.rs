@@ -228,7 +228,7 @@ fn record_revision_request_inner(
             "storySize":owner.get("storySize").filter(|v|!v.is_null()).unwrap_or(&json!("M")),
             "agentName":owner["agentName"],"parentTaskId":owner["id"],
             "dependencies":[reviewer["id"]],"capabilities":owner["capabilities"],
-            "input":format!("Revision of original Task {original_id} for Job {}; Final Review {reviewer_id}, immutable reviewed head {head}.\n\nRetrieve the authoritative Task Context; follow ALL append-only review.feedback comments and associated request IDs. Repair the original result without changing the historical succeeded Task. Review the full current Job objective and repository head, implement and verify the correction, and include root cause, solution, validation and self-review evidence in the durable result.\n\nOriginal Task input:\n{}\n\nOriginal completed evidence:\n{}",
+            "input":format!("Revision of original Task {original_id} for Job {}; Final Review {reviewer_id}, immutable reviewed head {head}.\n\nRetrieve the authoritative Task Context; follow ALL append-only review.feedback comments and associated request IDs. Repair the original result without changing the historical succeeded Task. Use the full current Job objective as the acceptance boundary; verify the reviewed head and follow the focused Revision Agent procedure. Include finding IDs, root cause, correction, validation and self-review evidence in the durable result.\n\nOriginal Task input:\n{}\n\nOriginal completed evidence:\n{}",
                 field(job,"id"),field(&owner,"input"),owner_evidence),
             "output":owner.get("output").filter(|v|!v.is_null()).unwrap_or(&json!({"kind":"task_pr"})),
             "revision":{"kind":"targeted","originalTaskId":owner["id"],

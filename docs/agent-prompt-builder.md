@@ -23,6 +23,14 @@ entry point; Neo Project Skills link to the same schema and do not copy it.
    DAG/Git/Event completion and artifact self-review Contracts. All
    required files must exist and be readable. No SHA content checks.
 
+For a Graph-owned targeted revision, retain the original Agent identity,
+inherited domain instructions, metadata, required Skills and Contracts. Append
+the bundled [Revision Agent procedure](../skills/agents-relay/agents/procedures/revision.agent.md)
+to the trusted role text, including on a compatible resumed Codex thread.
+It replaces initial-delivery procedure with focused review-finding correction,
+not the original role or any mandatory gate. It is not an independently
+assignable Agent; existing routing and thread compatibility remain unchanged.
+
 ## Prompt structure
 
 | Surface | Contents | Authority |

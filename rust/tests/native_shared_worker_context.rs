@@ -114,5 +114,36 @@ fn codex_profiles_resolve_same_inherited_contract_and_checkout() {
         assert!(!prompt.contains("PROJECT editor CONTRACT"));
         assert!(!prompt.contains("PARENT editor CONTRACT"));
     }
+    // A targeted revision retains specialist inheritance and the completion
+    // contract; its trusted procedure also reaches a resumed Codex turn.
+    assert!(!cl.system.contains("# Revision Agent"));
+    let original_thread = "01a223a2-3efa-7922-aeaf-ece56adf1978";
+    let route = json!({"provider":"openai","model":"fixture","reasoning":"medium"});
+    job["tasks"][0]["revision"] = json!({"kind":"targeted","originalTaskId":"90",
+        "requestIds":["f1"],"reviewTaskId":"93","basedOnHeadSha":"head"});
+    job["tasks"][0]["threadId"] = json!(original_thread);
+    job["tasks"][0]["threadRoute"] = agents_relay_rust2::native_codex_thread::thread_route(&route);
+    job["tasks"][0]["routing"] = route.clone();
+    let revised = native_codex_managed_prompt(&db, &job, &job["tasks"][0], &checkout, &roots).unwrap();
+    assert!(revised.system.contains("PARENT editor CONTRACT"));
+    assert!(revised.system.contains("PROJECT editor CONTRACT"));
+    assert_eq!(revised.system.matches("# Revision Agent").count(), 1);
+    assert!(revised.system.contains("Revision is correction, not reimplementation"));
+    assert!(revised.system.contains("all mandatory final gates"));
+    assert!(revised.system.contains("<execution-bootstrap>"));
+    assert_eq!(revised.user, cl.user);
+    assert_eq!(&revised.references[..cl.references.len()], &cl.references[..]);
+    assert_eq!(revised.references.last().unwrap()["kind"], "agent-procedure");
+    let resume = agents_relay_rust2::native_codex_thread::compatible_thread(&job["tasks"][0], &route);
+    assert_eq!(resume, Some(original_thread));
+    let args = agents_relay_rust2::native_codex_thread::build_codex_turn_args(
+        &route, checkout.to_str().unwrap(), resume, &revised).unwrap();
+    assert!(args.iter().any(|a| a.starts_with("developer_instructions=") && a.contains("# Revision Agent")));
+    assert!(args.iter().any(|a| a == original_thread));
+    assert!(args.iter().any(|a| a == "resume"));
+    // Other task kinds are not revisions, even with a similarly named title.
+    job["tasks"][0]["revision"]["kind"] = json!("other");
+    let ordinary = native_codex_managed_prompt(&db, &job, &job["tasks"][0], &checkout, &roots).unwrap();
+    assert_eq!(ordinary.system, cl.system);
     fs::remove_dir_all(root).unwrap();
 }

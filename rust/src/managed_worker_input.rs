@@ -99,6 +99,30 @@ where
         );
         return PromptLayers::new(system, user, vec![]);
     }
+    // Targeted revision keeps the original Agent's identity, metadata and
+    // domain instructions. Only the working procedure is overlaid, from the
+    // version-matched package rather than a project-selectable Agent.
+    let mut revision_reference = None;
+    let agent = if task["revision"]["kind"] == "targeted" {
+        let root = package_root.join("skills/agents-relay/agents/procedures");
+        let revision = crate::agent_content_resolver::resolve_agent_markdown(
+            "revision",
+            &root.to_string_lossy(),
+            "",
+            Some(&json!([])),
+        )?;
+        let body = text(&revision, "content");
+        if body.trim().is_empty() {
+            return Err("Revision Agent procedure is empty".into());
+        }
+        let path = revision["sources"][0].as_str()
+            .ok_or("Revision Agent procedure source missing")?;
+        revision_reference = Some(json!({"kind":"agent-procedure","name":"revision",
+            "path":path,"delivery":"inline-system","loaded":true}));
+        format!("{agent}\n\n{body}")
+    } else {
+        agent.to_owned()
+    };
     let selected_refs = crate::agent_context::selected_references(
         &selected["metadata"],
         context,
@@ -155,7 +179,11 @@ where
         "interactiveReviewEnabled":crate::interactive_review_policy::enabled(job,task),
         "jobId":job["id"],"taskId":task["id"],"executionId":task["executionId"]
     });
-    build_relay_work_prompt(&input, reference_directory)
+    let mut layers = build_relay_work_prompt(&input, reference_directory)?;
+    if let Some(reference) = revision_reference {
+        layers.references.push(reference);
+    }
+    Ok(layers)
 }
 #[cfg(test)]
 mod tests {
