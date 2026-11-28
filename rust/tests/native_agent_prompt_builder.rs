@@ -100,7 +100,7 @@ fn runtime_policy_is_supplied_by_native_caller_not_hardcoded_in_builder() {
     declared["trustedRuntimePolicy"] = json!(policy.system);
     declared["startupContracts"] = json!(policy.provenance);
     let layers = build_relay_work_prompt(&declared, None).unwrap();
-    assert!(layers.system.contains("Publish `task.started` immediately when execution begins."));
+    assert!(layers.system.contains("Publish `task.started` immediately on the initial start, exactly once per Execution ID."));
     assert!(layers.system.contains("consult the `events-bus` Skill only"));
     assert!(layers.system.contains("bound Bootstrap execution-fenced `task complete` CLI"));
     assert!(!layers.system.contains("minimal required preflight"));
@@ -346,6 +346,13 @@ fn bound_bootstrap_selects_completion_contract_and_never_emits_reply_events() {
         assert!(bootstrap.contains("task context --id '9' --task-id '8' --execution-id 'run-7'"));
         assert!(bootstrap.contains("job/9/task/8/execution/run-7"));
         assert!(bootstrap.contains("task.started"));
+        assert!(bootstrap.contains("exactly once per Execution ID"));
+        assert!(bootstrap.contains("context-window reset/compaction or checkpoint recovery is not a new execution"));
+        assert!(bootstrap.contains("RUNNING means start accepted: do not publish again"));
+        assert!(bootstrap.contains("task show --id '9' --task-id '8'"));
+        assert!(bootstrap.contains("not a normal initial-start step"));
+        assert!(bootstrap.contains("Stop on changed identity or terminal state"));
+        assert!(!bootstrap.contains("Start immediately:"));
         assert!(bootstrap.contains("task.failed"));
         assert!(bootstrap.contains(expected), "{}", bootstrap);
         assert_eq!(bootstrap.contains("--commit-sha"), mode == "source");
@@ -354,7 +361,7 @@ fn bound_bootstrap_selects_completion_contract_and_never_emits_reply_events() {
         assert!(!bootstrap.contains("reply.completed"));
         assert!(!prompt.user.contains("curl --fail-with-body"));
         assert!(!prompt.user.contains("Load Task Context:"));
-        assert!(!prompt.user.contains("Start immediately:"));
+        assert!(!prompt.user.contains("Start (initial execution only):"));
         let line = bootstrap.lines().find(|line|line.starts_with("Load Task Context:")).unwrap();
         assert!(line.contains("/tmp/relay'\"'\"'s bin/agents-relay-rust"));
     }
@@ -373,11 +380,11 @@ fn execution_bootstrap_opt_out_keeps_binding_and_contracts() {
     assert_eq!(format!("{before}{after}"), off.system);
     assert!(!off.system.contains("<execution-bootstrap>\n"));
     assert_eq!(default.references, off.references);
-    assert!(default.system.contains("Start immediately:"));
-    assert!(!default.user.contains("Start immediately:"));
+    assert!(default.system.contains("Start (initial execution only):"));
+    assert!(!default.user.contains("Start (initial execution only):"));
     assert!(!off.user.contains("Follow the trusted System <execution-bootstrap> block"));
     assert!(off.user.starts_with("# Execution binding"));
-    assert!(!off.user.contains("Start immediately:"));
+    assert!(!off.user.contains("Start (initial execution only):"));
     assert!(!off.user.contains("curl --fail-with-body"));
     assert!(off.user.contains("job/9/task/8/execution/run-7"));
     assert!(off.user.contains("owning Skills"));

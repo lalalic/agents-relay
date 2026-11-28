@@ -95,10 +95,10 @@ fn native_codex_uses_trusted_managed_prompt_and_correlated_event_contract() {
     assert!(prompt.contains("job/9001/task/9002/execution/test-source-generation-1"));
     assert!(prompt.contains("Follow the trusted System <execution-bootstrap> block"));
     assert!(!prompt.contains("Load Task Context:"));
-    assert!(!prompt.contains("Start immediately:"));
+    assert!(!prompt.contains("Start (initial execution only):"));
     assert!(layers.system.contains("<execution-bootstrap>\n"));
     assert!(layers.system.contains("Load Task Context:"));
-    assert!(layers.system.contains("Start immediately:"));
+    assert!(layers.system.contains("Start (initial execution only):"));
     assert!(!prompt.contains("reply.completed"));
     assert!(layers.system.contains("task.started"));
     assert!(layers.system.contains("task.progress"));

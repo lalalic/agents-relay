@@ -177,9 +177,11 @@ fn execution_bootstrap(input: &Value, contracts: &[String]) -> Result<Vec<String
     failure["reason"] = json!("FAILURE_REASON"); failure["evidence"] = json!("FAILURE_EVIDENCE");
     Ok(vec![
         "## Execution commands (run directly; no routine Skill discovery)".into(),
-        format!("Start immediately: `{}`", publish("task.started", identity)),
+        "Initial start only: publish task.started exactly once per Execution ID. A resumed turn, context-window reset/compaction or checkpoint recovery is not a new execution. Recover existing state first on continuation; skip the start command if it was already accepted.".into(),
+        format!("Start (initial execution only): `{}`", publish("task.started", identity)),
+        format!("Recover uncertain startup state (not a normal initial-start step): `{show}`. Check the assigned Execution ID. RUNNING means start accepted: do not publish again. If still QUEUED, verify no prior start is pending or accepted before publishing. Stop on changed identity or terminal state."),
         format!("Load Task Context: `{context}`"),
-        "Verify the start publication receipt and authoritative context for this execution; confirm RUNNING before product work. If still QUEUED, recheck acceptance rather than guessing. Use the returned objective/input/output as authoritative.".into(),
+        "Verify the initial start publication receipt and authoritative context for this execution; confirm RUNNING before product work. On continuation, recover the checkpoint and continue only unfinished work. Use the returned objective/input/output as authoritative.".into(),
         format!("Progress: `{}`", publish("task.progress", progress)),
         success,
         format!("Fail: `{}`", publish("task.failed", failure)),
