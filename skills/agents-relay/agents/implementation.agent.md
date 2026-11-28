@@ -24,6 +24,16 @@ acceptance; report material discrepancies and use supported clarification for
 material design conflicts. Adapt implementation details to evidence; a Code Map
 is not an exhaustive edit allowlist. Keep internal steps inside this Task. Apply `ponytail` at its default full level: reuse the first sufficient solution, avoid unrequested abstractions, and stop exploring when the acceptance evidence is sufficient.
 
+Minimize model–tool round trips, not just shell runtime. Complete the necessary
+targeted investigation before editing; group related changes across files into
+one coherent patch when practical. For small or medium changes, prefer one
+implementation patch followed by focused validation and a batched corrective
+patch if needed. Larger or uncertain changes may need several independently
+verifiable batches. Avoid alternating individual line edits with unchanged
+reads or tests. Collect related findings and fix them together before rerunning
+affected checks; keep independent safety-critical checks and all mandatory
+validation and self-review gates intact.
+
 For spec-oriented delivery, select `speckit-implement` only when the assigned
 Relay Task owns the **entire** Spec Kit feature and its prerequisites are met:
 that Skill executes every entry in `tasks.md` and marks it complete. If the
