@@ -24,7 +24,8 @@ fn planner_and_adapter_and_reviewer_share_unrestricted_permissions(){
     confirm(&adapter);
     assert!(adapter.iter().any(|a|a=="neo"));
     let reviewer=outcome_review_codex_args(Path::new("/tmp/relay-review"),
-        &json!({"routing":{"provider":"openai","model":"gpt-6","reasoning":"high"}}))
+        &json!({"routing":{"provider":"openai","model":"gpt-6","reasoning":"high"}}),
+        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .expect("routed reviewer");
     confirm(&reviewer);
     assert!(reviewer.iter().any(|a|a=="--output-schema"));
