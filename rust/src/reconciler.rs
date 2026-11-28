@@ -17,7 +17,7 @@ use crate::{
     planner::{create_plan_round,pending_plan},
     planner_recovery::create_failed_plan_recovery,
     reconciler_review::{
-        ensure_final_review,invalidate_stale_review,route_reviewer,
+        ensure_final_review,invalidate_stale_review,
         ReviewSnapshot,
     },
     reconciler_runtime::{ReconcilerRuntime,RuntimeEffect},
@@ -671,8 +671,8 @@ impl Reconciler{
     /// on a SQLite generation conflict; never persist stale whole Job state.
     pub fn reconcile_snapshot(
         &mut self,job:&Value,verified_head:Option<&str>,
-        project:&Path,roots:&Value,adapters:&[Value],
-        registered:&[Value],usage:Option<&Value>,
+        project:&Path,roots:&Value,_adapters:&[Value],
+        _registered:&[Value],_usage:Option<&Value>,
     )->Result<ReconcileResult,String>{
         let job_id=field(job,"id").to_string();
         if !self.reconciling.insert(job_id.clone()){
@@ -736,26 +736,9 @@ impl Reconciler{
             }
             let reviewer_options=self.options.get("reviewer").cloned()
                 .unwrap_or(json!({}));
-            let need_review=crate::reconciler_review::review_facts(
-                &self.graph_directory,&result.job,head)?;
-            let review_decision=crate::workflow::review_v2::decide_review_lifecycle(
-                &self.graph_directory,result.job.pointer("/review/outcome").and_then(Value::as_str),
-                "reconcile",&need_review)?;
-            let review_route=if review_decision["accepted"]==true
-                &&review_decision["actions"].as_array().is_some_and(|items|
-                    items.iter().any(|item|item["id"]=="review.create")){
-                let mut options=self.options.clone();
-                if options["useDecisionEngine"]==true{
-                    options["recentRouteResults"]=json!(crate::decision_audit::JsonlDecisionAuditStore::new(
-                        self.decision_audit_path()).read_recent_routes(10));
-                }
-                route_reviewer(&self.graph_directory,&result.job,&options,
-                    adapters,registered,usage,&self.profile_home,
-                    &self.policy_path,&self.rules_path).ok()
-            }else{None};
             let review=ensure_final_review(&self.graph_directory,
                 &self.store_directory,&result.job,head,
-                review_route.as_ref(),&reviewer_options)?;
+                &reviewer_options)?;
             result.merge_review(review);
             self.reconcile_planner(&mut result)?;
             self.reconcile_tasks(&mut result,project,roots)?;
@@ -764,7 +747,7 @@ impl Reconciler{
             // or the DAG schedule has settled.
             let second=ensure_final_review(&self.graph_directory,
                 &self.store_directory,&result.job,head,
-                review_route.as_ref(),&reviewer_options)?;
+                &reviewer_options)?;
             result.merge_review(second);
             self.dispatch_tasks(&mut result)?;
             let facts=json!({"jobActive":true,

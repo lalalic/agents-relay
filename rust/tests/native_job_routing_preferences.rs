@@ -195,7 +195,17 @@ fn job_preference_routes_unpinned_worker_and_respects_exact_runtime() {
     assert_eq!(routes(&job,&task).unwrap().job["tasks"][0]["routing"]["profile"],"neo");
     task["agentName"]=json!("job-acceptance-reviewer");
     job["tasks"]=json!([task.clone()]);
-    assert_eq!(routes(&job,&task).unwrap().job["tasks"][0]["adapter"],"codex");
+    let reviewer=routes(&job,&task).unwrap();
+    assert_eq!(reviewer.job["tasks"][0]["adapter"],"codex");
+    assert_ne!(reviewer.job["tasks"][0]["routing"]["decidedBy"],"execution-router:job-preference");
+    task["reviewRoutingConstraints"]=json!({"model":"gpt-6-luna"});
+    task["reviewWorkerId"]=json!("codex");
+    job["tasks"]=json!([task.clone()]);
+    let reviewer=routes(&job,&task).unwrap();
+    assert_eq!(reviewer.job["tasks"][0]["routing"]["model"],"gpt-6-luna");
+    task["reviewWorkerId"]=json!("unavailable-worker");
+    job["tasks"]=json!([task.clone()]);
+    assert!(routes(&job,&task).is_err());
     std::fs::remove_dir_all(root).unwrap();
 }
 

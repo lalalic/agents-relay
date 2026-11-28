@@ -69,33 +69,11 @@ impl<P:ReviewBaseHost> ReconcilerReviewBase<P>{
         self.commit_snapshot(job_id,|job|
             reconciler_review::invalidate_stale_review(&self.graph,job,head))
     }
-    pub fn select_reviewer(&self,job:&Value)->Result<Value,String>{
-        let registered=self.host.registered_agents()?;
-        let usage=self.host.usage_snapshot()?;
-        reconciler_review::route_reviewer(&self.graph,job,&self.options,
-            &self.adapters,&registered,usage.as_ref(),
-            &self.profile_home,&self.policy_path,&self.rules_path)
-    }
-    pub fn ensure_final_review(&self,job_id:&str,head:Option<&str>,
-        explicit_route:Option<&Value>)->Result<ReviewSnapshot,String>{
-        let job=self.host.load_job(job_id)?;
-        // Worker routing is executed only when native review Graph may
-        // create a Task, so no provider availability check for settled jobs.
-        let facts=reconciler_review::review_facts(&self.graph,&job,head)?;
-        let route=if explicit_route.is_some(){explicit_route.cloned()}
-            else if facts.get("reviewEnabled")==Some(&Value::Bool(true))
-                &&facts.get("jobActive")==Some(&Value::Bool(true))
-                &&facts.get("reviewWorkSettled")==Some(&Value::Bool(true))
-                &&facts.get("headAvailable")==Some(&Value::Bool(true))
-                &&facts.get("reviewPlanReady")==Some(&Value::Bool(true))
-                &&facts.get("noActiveReviewTask")==Some(&Value::Bool(true))
-                &&facts.get("noApprovedCurrentReview")==Some(&Value::Bool(true)){
-                Some(self.select_reviewer(&job)?)
-            }else{None};
+    pub fn ensure_final_review(&self,job_id:&str,head:Option<&str>)
+        ->Result<ReviewSnapshot,String>{
         self.commit_snapshot(job_id,|current|
             reconciler_review::ensure_final_review(&self.graph,&self.store_directory,
-                current,head,route.as_ref(),
-                self.options.get("reviewer").unwrap_or(&json!({}))))
+                current,head,self.options.get("reviewer").unwrap_or(&json!({}))))
     }
     pub fn route_task_for_execution(&self,job_id:&str,task_id:&str)
         ->Result<ReviewSnapshot,String>{

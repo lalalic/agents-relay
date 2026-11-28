@@ -81,19 +81,17 @@ fn final_review_creation_has_canonical_agent_and_single_durable_task(){
             "adapter":"codex","createdAt":stamp,"updatedAt":stamp,
             "dependencies":[],"capabilities":[]}],"plans":[],"reviewEnabled":true});
     host.store().save_job(&job).unwrap();
-    let route=json!({"candidate":{"workerId":"mock-reviewer",
-        "adapter":"codex","runtime":"codex","capabilities":["model"]},
-        "selection":{"workerId":"mock-reviewer","selectedBy":"fixture"},
-        "routing":{"provider":"mock","model":"mock-reviewer","reasoning":"medium"}});
     let graph=Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow");
     let runtime=ReconcilerReviewBase::new(graph,&dir,&dir,&dir,&dir,
         vec![],json!({"owner":"relay"}),Arc::clone(&host));
-    let created=runtime.ensure_final_review("41",Some("head-immutable"),
-        Some(&route)).unwrap();
+    let created=runtime.ensure_final_review("41",Some("head-immutable")).unwrap();
     let persisted=host.load_job("41").unwrap();
     assert_eq!(persisted["tasks"].as_array().unwrap().len(),2);
     assert_eq!(persisted["tasks"][1]["agentName"],"job-acceptance-reviewer");
     assert_eq!(persisted["tasks"][1]["reviewHeadSha"],"head-immutable");
+    assert_eq!(persisted["tasks"][1]["state"],"QUEUED");
+    assert!(persisted["tasks"][1]["routing"].is_null());
+    assert!(persisted["tasks"][1]["workerSelection"].is_null());
     assert_eq!(persisted["review"]["outcome"],"pending");
     assert_eq!(persisted["review"]["taskId"],persisted["tasks"][1]["id"]);
     assert_eq!(created.events.len(),1);
@@ -101,8 +99,7 @@ fn final_review_creation_has_canonical_agent_and_single_durable_task(){
     assert_eq!(created.events[0]["data"]["agentName"],"job-acceptance-reviewer");
     assert_eq!(host.emitted.lock().unwrap().len(),1);
     // Reconciliation is idempotent: no duplicate reviewer for the same SHA.
-    let subsequent=runtime.ensure_final_review("41",Some("head-immutable"),
-        Some(&route)).unwrap();
+    let subsequent=runtime.ensure_final_review("41",Some("head-immutable")).unwrap();
     assert!(subsequent.events.is_empty());
     assert_eq!(host.load_job("41").unwrap()["tasks"].as_array().unwrap().len(),2);
     runtime.runtime.close().unwrap();drop(runtime);drop(host);
@@ -139,14 +136,10 @@ fn failed_historical_plan_does_not_block_new_sha_review_after_scoped_fix() {
             "headSha":"c0a3dcb","requestIds":[]}]
     });
     host.store().save_job(&job).unwrap();
-    let route=json!({"candidate":{"workerId":"mock-reviewer","adapter":"codex",
-        "runtime":"codex","capabilities":["model"]},
-        "selection":{"workerId":"mock-reviewer","selectedBy":"fixture"},
-        "routing":{"provider":"mock","model":"mock-reviewer","reasoning":"medium"}});
     let graph=Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow");
     let runtime=ReconcilerReviewBase::new(graph,&dir,&dir,&dir,&dir,
         vec![],json!({"owner":"relay"}),Arc::clone(&host));
-    let created=runtime.ensure_final_review("41",Some("c99c51f"),Some(&route)).unwrap();
+    let created=runtime.ensure_final_review("41",Some("c99c51f")).unwrap();
     let saved=host.load_job("41").unwrap();
     assert_eq!(saved["tasks"].as_array().unwrap().len(),4,"{saved}");
     let new_review=&saved["tasks"][3];
@@ -160,7 +153,7 @@ fn failed_historical_plan_does_not_block_new_sha_review_after_scoped_fix() {
     assert_eq!(saved["tasks"][2]["attempt"],1);
     assert_eq!(created.events.len(),1);
     assert_eq!(created.events[0]["type"],"review.created");
-    let duplicate=runtime.ensure_final_review("41",Some("c99c51f"),Some(&route)).unwrap();
+    let duplicate=runtime.ensure_final_review("41",Some("c99c51f")).unwrap();
     assert!(duplicate.events.is_empty(),"second review task for unchanged head");
     runtime.runtime.close().unwrap();drop(runtime);drop(host);
     std::fs::remove_dir_all(dir).unwrap();
@@ -182,14 +175,11 @@ fn failed_targeted_revision_does_not_create_duplicate_final_review() {
         "plans":[],"reviewEnabled":true,"review":{"outcome":"changes_required","headSha":"old-head","taskId":"2","revisionDisposition":"targeted"},
         "reviewRevisionRounds":[{"reviewTaskId":"2","status":"changes_required","headSha":"old-head"}]});
     host.store().save_job(&job).unwrap();
-    let route=json!({"candidate":{"workerId":"mock-reviewer","adapter":"codex","runtime":"codex","capabilities":["model"]},
-        "selection":{"workerId":"mock-reviewer","selectedBy":"fixture"},
-        "routing":{"provider":"mock","model":"mock-reviewer","reasoning":"medium"}});
     let graph=Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow");
     let runtime=ReconcilerReviewBase::new(graph,&dir,&dir,&dir,&dir,
         vec![],json!({"owner":"relay"}),Arc::clone(&host));
     for head in ["old-head","new-head"] {
-        let effect=runtime.ensure_final_review("41",Some(head),Some(&route)).unwrap();
+        let effect=runtime.ensure_final_review("41",Some(head)).unwrap();
         assert!(effect.events.is_empty());
         assert_eq!(host.load_job("41").unwrap()["tasks"].as_array().unwrap().len(),4);
     }
@@ -197,8 +187,58 @@ fn failed_targeted_revision_does_not_create_duplicate_final_review() {
     job["review"]["outcome"]=json!("stale");
     job["tasks"][2]["state"]=json!("SUCCEEDED");
     host.store().save_job(&job).unwrap();
-    assert!(runtime.ensure_final_review("41",Some("old-head"),Some(&route)).unwrap().events.is_empty());
-    assert_eq!(runtime.ensure_final_review("41",Some("new-head"),Some(&route)).unwrap().events.len(),1);
+    assert!(runtime.ensure_final_review("41",Some("old-head")).unwrap().events.is_empty());
+    assert_eq!(runtime.ensure_final_review("41",Some("new-head")).unwrap().events.len(),1);
     runtime.runtime.close().unwrap();drop(runtime);drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn settled_targeted_revision_queues_rereview_without_any_router() {
+    use agents_relay_rust2::reconciler::Reconciler;
+    let dir=std::env::temp_dir().join(format!("relay-rereview-unrouted-{}-{}",std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let graph=Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow");
+    let old="1111111111111111111111111111111111111111";
+    let new="2222222222222222222222222222222222222222";
+    let job=json!({"id":"41","repository":"fixture","projectRoot":dir,
+        "state":"ACTIVE","title":"Revision regression","objective":"Correct findings",
+        "priority":"P2","headSha":new,"reviewEnabled":true,"plans":[],
+        "tasks":[
+            {"id":"1","jobId":"41","kind":"work","agentName":"implementation","state":"SUCCEEDED","adapter":"codex"},
+            {"id":"2","jobId":"41","kind":"work","agentName":"job-acceptance-reviewer","state":"SUCCEEDED","adapter":"codex","reviewHeadSha":old,
+                "threadId":"38f84f9e-410d-4e36-96e0-a420594a102d"},
+            {"id":"3","jobId":"41","kind":"work","agentName":"implementation","state":"SUCCEEDED","adapter":"codex",
+                "attempt":1,"executionId":null,"gitDeliveryRequired":true,
+                "gitDelivery":{"commitSha":new,"executionId":"rev-exec","baseSha":old},
+                "gitDeliveryBaseline":{"executionId":"rev-exec","sha":old},
+                "executionHistory":[{"id":"rev-exec","attempt":1}],
+                "revision":{"kind":"targeted","originalTaskId":"1","reviewTaskId":"2","requestIds":["r1"],"basedOnHeadSha":old}}
+        ],
+        "review":{"outcome":"changes_required","headSha":old,"taskId":"2","revisionDisposition":"targeted"},
+        "reviewRevisionRequests":[{"requestId":"r1","reviewTaskId":"2","reviewHeadSha":old,
+            "originalTaskId":"1","revisionTaskId":"3","status":"running"}],
+        "reviewRevisionRounds":[{"reviewTaskId":"2","headSha":old,"status":"changes_required","requestIds":["r1"]}]});
+    let mut reconciler=Reconciler::new(&graph,&dir,&dir,&dir,&dir,
+        json!({"owner":"test","maxConcurrent":0,"reviewer":{"workerId":"codex","adapter":"codex",
+            "routing":{"provider":"openai","model":"gpt-6-luna"},"requirements":{"capabilities":["model"]}}}));
+    let first=reconciler.reconcile_snapshot(&job,Some(new),&dir,
+        &json!({"workspaceRoot":dir}),&[],&[],None).unwrap();
+    assert_eq!(first.job["reviewRevisionRequests"][0]["status"],"verified");
+    assert_eq!(first.job["review"]["outcome"],"pending");
+    assert_eq!(first.job["tasks"].as_array().unwrap().len(),4);
+    let review=&first.job["tasks"][3];
+    assert_eq!(review["reviewHeadSha"],new);
+    assert_eq!(review["state"],"QUEUED");
+    assert!(review["routing"].is_null() && review["workerSelection"].is_null());
+    assert_eq!(review["threadId"],job["tasks"][1]["threadId"]);
+    assert_eq!(review["reviewRoutingConstraints"]["model"],"gpt-6-luna");
+    assert_eq!(review["reviewWorkerId"],"codex");
+    assert_eq!(first.events.iter().filter(|e|e["type"]=="review.created").count(),1);
+    let second=reconciler.reconcile_snapshot(&first.job,Some(new),&dir,
+        &json!({"workspaceRoot":dir}),&[],&[],None).unwrap();
+    assert_eq!(second.job["tasks"].as_array().unwrap().len(),4);
+    assert!(!second.events.iter().any(|e|e["type"]=="review.created"));
     std::fs::remove_dir_all(dir).unwrap();
 }

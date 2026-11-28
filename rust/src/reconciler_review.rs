@@ -213,56 +213,9 @@ fn final_review_input(job:&Value,head:&str)->String{
         "Do not treat historical failed attempts as current artifact defects; distinguish preserved baseline files from implementation.".into(),
     ].join("\n\n")
 }
-pub fn route_reviewer(
-    graph_directory:&Path,job:&Value,options:&Value,
-    adapters:&[Value],registered:&[Value],usage:Option<&Value>,
-    profile_home:&Path,policy_path:&Path,rules_path:&Path,
-)->Result<Value,String>{
-    let configured=options.get("reviewer").unwrap_or(&Value::Null);
-    let requirements=configured.get("requirements").cloned()
-        .unwrap_or(json!({"capabilities":["model"]}));
-    let workers=worker_candidates(adapters,registered,usage,
-        Utc::now().timestamp_millis()).into_iter()
-        .filter(|candidate|field(candidate,"adapter")=="codex")
-        .filter(|candidate|
-            (field(configured,"workerId").is_empty()
-                ||field(candidate,"workerId")==field(configured,"workerId"))
-            &&(field(configured,"adapter").is_empty()
-                ||field(candidate,"adapter")==field(configured,"adapter")))
-        .collect::<Vec<_>>();
-    let implementation=tasks(job).iter()
-        .filter(|task|!review_task(task)&&field(task,"kind")!="planner")
-        .collect::<Vec<_>>();
-    let task_facts=json!({"role":"reviewer",
-        "reviewer_diversity":{
-            "preference":"Prefer a worker/provider-model identity different from implementation when otherwise suitable; this is a soft preference below user environment rules.",
-            "implementation_workers":implementation.iter()
-                .map(|task|task.pointer("/workerSelection/workerId")
-                    .or_else(||task.get("adapter"))).collect::<Vec<_>>(),
-            "implementation_routes":implementation.iter()
-                .filter_map(|task|task.get("routing")).collect::<Vec<_>>()
-        }});
-    let opts=json!({"registered":registered,"usage":usage,
-        "routingConstraints":configured.get("routing"),
-        "modelPreference":agent_model_preference_for_job(
-            job,FINAL_REVIEW_AGENT,options),
-        "taskFacts":task_facts,
-        "decisionMode":options.get("decisionMode"),
-        "recordDecisionAudit":options.get("recordDecisionAudit"),
-        "chatgptRunning":options.pointer("/runtimeSummary/chatgptRunning")});
-    let use_engine=options["useDecisionEngine"]==true;
-    let recent=if use_engine{
-        options["recentRouteResults"].as_array().map(Vec::as_slice).unwrap_or(&[])
-    }else{&[]};
-    let routed=select_execution_route(&workers,&requirements,&opts,
-        profile_home,policy_path,rules_path,Utc::now().timestamp_millis(),
-        recent,use_engine)?;
-    let _=graph_directory;
-    Ok(routed)
-}
 pub fn create_final_review_task(
     graph_directory:&Path,store_directory:&Path,job:&Value,head:&str,
-    routed:&Value,reviewer_options:&Value,
+    reviewer_options:&Value,
 )->Result<Value,String>{
     let round=tasks(job).iter().filter(|t|
         review_task(t)&&field(t,"reviewHeadSha")==head).count()+1;
@@ -270,18 +223,20 @@ pub fn create_final_review_task(
         "task",Some(&format!("final-review:{}:{head}:{round}",
             field(job,"id"))),&HashSet::new())?;
     let now=iso8601_now();
-    let route=&routed["routing"];
-    let selection=&routed["selection"];
-    let candidate=&routed["candidate"];
     let mut fields=json!({
         "jobId":job.get("id"),"id":id,"title":"Final Review",
         "kind":"work","priority":job.get("priority"),
         "storySize":"M","projectName":job.get("title"),
         "agentName":FINAL_REVIEW_AGENT,"parentTaskId":null,
         "dependencies":[],"capabilities":["review"],
-        "workerSelection":selection,"adapter":candidate.get("adapter"),
+        "adapter":"codex",
+        "workerRequirements":reviewer_options.get("requirements").cloned()
+            .unwrap_or(json!({"capabilities":["model"]})),
+        "reviewRoutingConstraints":reviewer_options.get("routing"),
+        "reviewWorkerId":reviewer_options.get("workerId"),
+        "reviewAdapter":reviewer_options.get("adapter"),
         "input":final_review_input(job,head),
-        "output":{"kind":"task_pr"},"routing":route,
+        "output":{"kind":"task_pr"},
         "continuation":null,"continuationDeliveredAt":null,
         "reviewHeadSha":head,"attempt":0,
         "maxAttempts":reviewer_options.get("maxAttempts")
@@ -311,7 +266,7 @@ pub fn create_final_review_task(
 }
 pub fn ensure_final_review(
     directory:&Path,store_dir:&Path,job:&Value,head:Option<&str>,
-    routed:Option<&Value>,reviewer_options:&Value,
+    reviewer_options:&Value,
 )->Result<ReviewSnapshot,String>{
     let mut result=ReviewSnapshot::unchanged(job);
     let _=settle_review_revision_round(directory,&mut result.job,3,2)?;
@@ -338,9 +293,8 @@ pub fn ensure_final_review(
         "reconcile",&facts)?;
     if !graph_actions(&decision,"review.create"){return Ok(result);}
     let head=head.ok_or("Review Graph requested creation without a durable SHA")?;
-    let route=routed.ok_or("Final Review requires a hard-gated Worker route")?;
     let review_task=create_final_review_task(directory,store_dir,&result.job,
-        head,route,reviewer_options)?;
+        head,reviewer_options)?;
     let id=field(&review_task,"id").to_string();
     let now=iso8601_now();
     result.job.get_mut("tasks").and_then(Value::as_array_mut)
@@ -353,19 +307,11 @@ pub fn ensure_final_review(
     refresh_task_dependencies(directory,&mut result.job,&now)?;
     result.events.push(event_for(field(job,"id"),&id,None,
         "review.created","queued",
-        &format!("Final review Task {id} created for {head} using worker-router"),
+        &format!("Final review Task {id} created for {head}"),
         Some("orchestrator"),Some(json!({
-            "headSha":head,"agentName":FINAL_REVIEW_AGENT,
-            "reviewerRouting":{"workerId":route.pointer("/selection/workerId"),
-                "reason":"worker-router",
-                "selectedBy":route.pointer("/selection/selectedBy")}
+            "headSha":head,"agentName":FINAL_REVIEW_AGENT
         })),None));
     result.wake=true;
-    if let Some(mut audit)=route.get("audit").filter(|v|v.is_object()).cloned(){
-        audit["correlation"]=json!({"job_id":job["id"],"task_id":id,"attempt":0});
-        audit["task"]=crate::decision_audit::task_audit_facts(Some(&review_task));
-        result.decision_audit=Some(audit);
-    }
     Ok(result)
 }
 pub fn route_task_for_execution(
@@ -382,6 +328,7 @@ pub fn route_task_for_execution(
         ||field(task,"adapter")=="orchestrator"{return Ok(result);}
     let excluded=task.get("routingExclusions").and_then(Value::as_array)
         .cloned().unwrap_or_default();
+    let is_review=review_task(task);
     let workers=worker_candidates(adapters,registered,usage,
         Utc::now().timestamp_millis()).into_iter()
         .filter(|worker|!excluded.iter().any(|x|{
@@ -389,6 +336,11 @@ pub fn route_task_for_execution(
                 ||x.get("adapter")==worker.get("adapter")
         }))
         .filter(|worker|field(worker,"adapter")=="codex")
+        .filter(|worker|!is_review ||
+            ((field(task,"reviewWorkerId").is_empty() ||
+                field(task,"reviewWorkerId")==field(worker,"workerId"))
+            &&(field(task,"reviewAdapter").is_empty() ||
+                field(task,"reviewAdapter")==field(worker,"adapter"))))
         .collect::<Vec<_>>();
     let requirements=task.get("workerRequirements").cloned()
         .unwrap_or(json!({"capabilities":[]}));
@@ -408,7 +360,7 @@ pub fn route_task_for_execution(
             }
         }
     }
-    let task_facts=json!({
+    let mut task_facts=json!({
         "job":{"id":job.get("id"),"title":job.get("title"),
             "objective":job.get("objective"),"description":job.get("description"),
             "repository":job.get("repository"),"state":job.get("state")},
@@ -417,7 +369,22 @@ pub fn route_task_for_execution(
         "task":task,"storySize":task.get("storySize"),
         "recovery":task.get("recoveryContext")
     });
+    if is_review {
+        let implementation=tasks(job).iter()
+            .filter(|task|!review_task(task)&&field(task,"kind")!="planner")
+            .collect::<Vec<_>>();
+        task_facts["role"]=json!("reviewer");
+        task_facts["reviewer_diversity"]=json!({
+            "preference":"Prefer a worker/provider-model identity different from implementation when otherwise suitable; this is a soft preference below user environment rules.",
+            "implementation_workers":implementation.iter()
+                .map(|task|task.pointer("/workerSelection/workerId")
+                    .or_else(||task.get("adapter"))).collect::<Vec<_>>(),
+            "implementation_routes":implementation.iter()
+                .filter_map(|task|task.get("routing")).collect::<Vec<_>>()
+        });
+    }
     let opts=json!({"registered":registered,"usage":usage,
+        "routingConstraints":if is_review{task.get("reviewRoutingConstraints")}else{None},
         "modelPreference":agent_model_preference_for_job(
             job,task.get("agentName").and_then(Value::as_str)
                 .filter(|agent|!agent.is_empty()).unwrap_or("implementation"),options),

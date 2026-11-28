@@ -41,7 +41,7 @@ pub fn invoke(request:&Value)->Result<String,String>{
             .map(|value|json!({"head":value})),
         "invalidate"=>runtime.invalidate_stale_review("41",head)
             .map(|_snapshot|Value::Null),
-        "ensure"=>runtime.ensure_final_review("41",head,None)
+        "ensure"=>runtime.ensure_final_review("41",head)
             .map(|_snapshot|Value::Null),
         "route"=>runtime.route_task_for_execution("41",
             request["taskId"].as_str().unwrap_or("t1")).map(|snapshot|{
