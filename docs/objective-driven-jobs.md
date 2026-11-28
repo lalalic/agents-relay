@@ -9,3 +9,5 @@ Independent Final Review is bound to the immutable target. Attributed findings r
 Implementation: `rust/src/relay_create.rs`, `job_actions.rs`, `planner.rs`, `planner_runtime.rs`, `task_actions.rs`, `dag_task_runtime.rs`, `reconciler_review.rs`, `local_git_merge.rs`. Validate source and current CLI help before assuming exact fields or behavior.
 
 A targeted revision may advance the Job source HEAD before its execution-fenced Git delivery receipt is committed. The Review Graph defers stale invalidation for an exact, correlated current-round revision-owned tip until Task delivery/settlement; unrelated head changes still invalidate the review and stale children. No old verdict authorizes merge of a changed head.
+
+A targeted changes-required round stays in recovery until its revision delivery settles; only a different verified source head permits the next Final Review. Failure or cancellation alone never authorizes another review of the same head.

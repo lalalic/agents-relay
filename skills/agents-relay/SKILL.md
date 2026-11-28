@@ -145,7 +145,7 @@ Process exit or Preview receipt is not completion. Emit `task.started`, optional
 
 ## 4. Configured escalation and host-owned Interactive Review
 
-`agents-relay escalation` requires configured `AGENTS_RELAY_ESCALATION_COMMAND`; missing/broken configuration is a technical failure. `task escalate` instead escalates a Task.
+`agents-relay escalation` requires configured `AGENTS_RELAY_ESCALATION_COMMAND`; missing/broken configuration is a technical failure. `task escalate` instead escalates a Task. The live daemon delivers durable pending escalation notifications using exactly one operator-configured `AGENTS_RELAY_ESCALATION_NOTIFY_URL` or `AGENTS_RELAY_ESCALATION_NOTIFY_COMMAND` (absolute executable/JSON argv, receives a private `--request-file`). It requires a positive provider receipt, never mere process success; isolated stores do not inherit live transports.
 
 For host-owned Review use `agents-relay review interactive --path ABS --id JOB --task-id TASK --execution-id EXEC`. Neo `review.preview` or Markcut owns Preview; receipt is not approval. Approve or Request Changes resumes the same Task; each execution owns at most one Review. Durable feedback is not a Git commit.
 

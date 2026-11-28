@@ -38,6 +38,8 @@ grep -q '# Intent' "$2" || exit 13
 grep -q 'compile safely' "$2" || exit 14
 test "$(stat -f %Lp "$2")" = "600" || exit 15
 test "$(stat -f %Lp "$(dirname "$2")")" = "700" || exit 16
+test "$3" = "--on-needs-user-file" || exit 17
+grep -q "Do not notify the human" "$4" || exit 18
 echo '{"status":"resolved","summary":"verified","evidence":["proof"]}'
 "#);
     let env=config(&script);
@@ -86,4 +88,26 @@ fn invalid_config_does_not_create_executor_or_approval() {
         &Value::Null,&config("relative-executable"),Duration::from_millis(1));
     assert_eq!(result["status"],"failed");
     assert_eq!(result["reason"],result["summary"]);
+}
+
+#[test]
+fn native_notification_command_requires_verified_receipt_and_private_input() {
+    use agents_relay_rust2::escalation_notifier::NotificationTransport;
+    let root=isolated("notify");
+    let script=create_executor(&root,"notify",r#"
+test "$1" = "--request-file" || exit 11
+test "$(stat -f %Lp "$2")" = "600" || exit 12
+test "$(stat -f %Lp "$(dirname "$2")")" = "700" || exit 13
+grep -q 'escalation/abc' "$2" || exit 14
+echo '{"delivered":true,"channel":"fixture-apns","deliveryId":"abc","deliveredAt":"2026-11-28T10:00:00Z"}'
+"#);
+    let env=HashMap::from([("AGENTS_RELAY_ESCALATION_NOTIFY_COMMAND".into(),script)]);
+    let notifier=NotificationTransport::from_environment(&env).unwrap().unwrap();
+    let receipt=notifier.send(&json!({"idempotencyKey":"escalation/abc"})).unwrap();
+    assert_eq!(receipt["deliveryId"],"abc");
+    assert!(notifier.send(&json!({"idempotencyKey":"wrong"})).is_err());
+    let reject=create_executor(&root,"reject","echo '{\"delivered\":true,\"channel\":\"fixture\"}'");
+    let env=HashMap::from([("AGENTS_RELAY_ESCALATION_NOTIFY_COMMAND".into(),reject)]);
+    assert!(NotificationTransport::from_environment(&env).unwrap().unwrap().send(&json!({})).is_err());
+    fs::remove_dir_all(root).unwrap();
 }

@@ -373,7 +373,7 @@ pub struct IsolatedSQLiteWriteHost {
     live_workers:std::sync::Arc<std::sync::Mutex<DaemonLiveWorkers>>,
     // Only explicitly injected loopback fixture URLs are permitted by this
     // isolated host; it NEVER reads a user's real notification endpoint.
-    escalation_notifier:Option<crate::escalation_notifier::EscalationNotifierConfig>,
+    escalation_notifier:Option<crate::escalation_notifier::NotificationTransport>,
     // Explicit read-only Events Bus history provider. Isolated daemons
     // never open the operator's configured bus without opt-in.
     event_history_api:Option<url::Url>,
@@ -523,6 +523,12 @@ impl IsolatedSQLiteWriteHost {
         self.model_nats_subscription=Some(next);
         Ok(())
     }
+    pub fn configure_live_escalation_notifier(&mut self)->Result<(),String>{
+        if !self.live_store{return Err("Live notification configuration requires production owner".into());}
+        self.escalation_notifier=crate::escalation_notifier::NotificationTransport::from_environment(
+            &std::env::vars().collect())?;
+        Ok(())
+    }
     /// Explicit fixture transport only. No environment-derived or public
     /// GitHub/HTTPS notification endpoint can run inside isolated mode.
     pub fn set_test_loopback_escalation_notifier(
@@ -532,7 +538,7 @@ impl IsolatedSQLiteWriteHost {
             ||!matches!(config.url.host_str(),Some("localhost"|"127.0.0.1"|"::1")){
             return Err("Isolated escalation notifier requires an explicit loopback fixture".into());
         }
-        self.escalation_notifier=Some(config);
+        self.escalation_notifier=Some(crate::escalation_notifier::NotificationTransport::Http(config));
         Ok(())
     }
     /// The native Codex provider is non-browser and executes only inside the
@@ -1606,7 +1612,7 @@ impl DaemonServices for IsolatedSQLiteWriteHost {
             self.escalation_notifier.as_ref().map(|config|{
                 let config=config.clone();
                 Box::new(move |request:&Value|{
-                    crate::escalation_notifier::send_escalation_notification(&config,request)
+                    config.send(request)
                 }) as Box<dyn Fn(&Value)->Result<Value,String>>
             });
         crate::escalation_notifier::deliver_pending_escalations(
@@ -1620,6 +1626,9 @@ impl DaemonServices for IsolatedSQLiteWriteHost {
                     // conflict checker even if another worker already marked
                     // it delivered: matching duplicates are idempotent and
                     // contradictory receipts are rejected, never hidden.
+                    if field(&candidate,"state")!="BLOCKED" || matches!(field(&job,"state"),"COMPLETED"|"CANCELLED"|"FAILED"){
+                        return Ok(job);
+                    }
                     if let crate::escalation_notifier::NotificationMutation::Delivered{ref receipt}=mutation{
                         return Ok(crate::task_recovery::record_escalation_notification_delivery(
                             &job,task_id,escalation_id,receipt)?["job"].clone());

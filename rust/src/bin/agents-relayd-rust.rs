@@ -240,6 +240,7 @@ fn execute(args:&[String])->Result<(),String>{
         let mut host=if live_write{
             IsolatedSQLiteWriteHost::new_live(config.clone())
         }else{IsolatedSQLiteWriteHost::new(config.clone())};
+        if live_write{host.configure_live_escalation_notifier()?;}
         let history=arg("--event-history-api");
         if !history.is_empty(){
             host.set_loopback_event_history_api(history)?;

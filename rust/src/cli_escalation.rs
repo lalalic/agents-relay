@@ -9,23 +9,24 @@ pub struct EscalationCommand {
     pub executable: String,
     pub prefix_args: Vec<String>,
 }
-const CONFIG_ERROR: &str =
-    "AGENTS_RELAY_ESCALATION_COMMAND must be an absolute executable or JSON argv array";
-
 pub fn escalation_command(env: &HashMap<String, String>) -> Result<Option<EscalationCommand>, String> {
-    let Some(raw) = env.get("AGENTS_RELAY_ESCALATION_COMMAND")
+    configured_command(env, "AGENTS_RELAY_ESCALATION_COMMAND")
+}
+pub(crate) fn configured_command(env: &HashMap<String, String>, key: &str) -> Result<Option<EscalationCommand>, String> {
+    let config_error = format!("{key} must be an absolute executable or JSON argv array");
+    let Some(raw) = env.get(key)
         .map(String::as_str).map(str::trim).filter(|raw| !raw.is_empty())
     else { return Ok(None); };
     let args: Vec<String> = if raw.starts_with('[') {
-        let parsed: Value = serde_json::from_str(raw).map_err(|_| CONFIG_ERROR)?;
-        let array = parsed.as_array().ok_or(CONFIG_ERROR)?;
+        let parsed: Value = serde_json::from_str(raw).map_err(|_| config_error.clone())?;
+        let array = parsed.as_array().ok_or_else(|| config_error.clone())?;
         array.iter().map(|value| value.as_str().map(str::to_owned)
-            .ok_or(CONFIG_ERROR.to_string())).collect::<Result<Vec<_>,_>>()?
+            .ok_or(config_error.clone())).collect::<Result<Vec<_>,_>>()?
     } else { vec![raw.to_string()] };
     if args.is_empty() || args.len() > 12 || !Path::new(&args[0]).is_absolute()
         || args.iter().any(|arg| arg.is_empty() || arg.len() > 4096
             || arg.bytes().any(|byte| matches!(byte, b'\n' | b'\r' | 0)))
-    { return Err(CONFIG_ERROR.into()); }
+    { return Err(config_error); }
     Ok(Some(EscalationCommand {
         executable: args[0].clone(), prefix_args: args[1..].to_vec(),
     }))
@@ -92,9 +93,9 @@ use std::{
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-struct PrivateHandoffDirectory(PathBuf);
+pub(crate) struct PrivateHandoffDirectory(PathBuf);
 impl PrivateHandoffDirectory {
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         for _ in 0..32 {
             let stamp = SystemTime::now().duration_since(UNIX_EPOCH)
                 .map_err(|error| error.to_string())?.as_nanos();
@@ -121,7 +122,7 @@ impl PrivateHandoffDirectory {
         }
         Err("Unable to allocate private escalation handoff directory".into())
     }
-    fn write_private(&self, name: &str, content: &str) -> Result<String, String> {
+    pub(crate) fn write_private(&self, name: &str, content: &str) -> Result<String, String> {
         let path = self.0.join(name);
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -158,10 +159,12 @@ pub fn run_configured_escalation_with_timeout(
     let execute = || -> Result<Value, String> {
         let private = PrivateHandoffDirectory::new()?;
         let handoff = private.write_private("handoff.md", &handoff_text(request))?;
-        let policy = request.get("onNeedsUser").and_then(Value::as_str)
+        // The durable task escalation owns notification. The diagnostic
+        // executor must not send a second push before the gate is recorded.
+        let policy_text = request.get("onNeedsUser").and_then(Value::as_str)
             .filter(|value| !value.is_empty())
-            .map(|value| private.write_private("on-needs-user.md", value))
-            .transpose()?;
+            .unwrap_or("Return needs_user with the exact required action and evidence; notification must be null. Do not notify the human. Relay will record the durable escalation and deliver its notification.");
+        let policy = Some(private.write_private("on-needs-user.md", policy_text)?);
         let cwd = request.get("cwd").and_then(Value::as_str)
             .map(PathBuf::from).or_else(|| std::env::current_dir().ok());
         let cwd_arg = request.get("cwd").and_then(Value::as_str);

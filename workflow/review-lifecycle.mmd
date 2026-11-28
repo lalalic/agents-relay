@@ -171,7 +171,8 @@ changes -->|on: head.changed| revisionDeliveryInFlight
 revisionDeliveryInFlight -->|true| changes
 revisionDeliveryInFlight -->|false| cancelChanges
 cancelChanges --> stale
-%% Only a new committed Git head with settled work/planning opens re-review.
+%% Non-targeted recovery can re-review a different committed Git head only.
+%% Targeted revisions must first settle and move to STALE; never review a failed round again.
 reviewChangesReady["guard: reviewPlanReady"]
 reviewChangesSettled["guard: reviewWorkSettled"]
 reviewChangesInactive["guard: noActiveReviewTask"]

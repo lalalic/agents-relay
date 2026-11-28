@@ -150,10 +150,14 @@ pub fn review_plan_ready_with_head(job: &Value, current_head_sha: Option<&str>) 
     if !tasks.iter().any(|t| t["kind"] != "planner" && !reviewer(t)) {
         return false;
     }
-    if task_id(job).is_none()
-        || job["review"]["revisionDisposition"] == "targeted"
-        || !requires_revision(job)
+    // The targeted round must settle through revision.settled before a new
+    // review. A failed revision is recovery work, not new review evidence.
+    if job["review"]["outcome"] == "changes_required"
+        && job["review"]["revisionDisposition"] == "targeted"
     {
+        return false;
+    }
+    if task_id(job).is_none() || !requires_revision(job) {
         return true;
     }
     match (current_head_sha, job["review"]["headSha"].as_str()) {
@@ -189,6 +193,18 @@ mod tests {
         assert!(!review_plan_ready(&job));
         job["plans"] = json!([{"status":"PLANNING"}]);
         assert!(!review_plan_ready_with_head(&job, Some("fresh-head")));
+    }
+    #[test]
+    fn targeted_revision_waits_for_settlement_and_changed_head() {
+        let mut job = json!({"headSha":"old","review":{"taskId":"r1","headSha":"old","outcome":"changes_required","revisionDisposition":"targeted"},
+            "reviewRevisionRounds":[{"reviewTaskId":"r1","status":"changes_required"}],
+            "tasks":[{"kind":"work","agentName":"implementation","state":"FAILED"}],"plans":[]});
+        assert!(!review_plan_ready_with_head(&job, Some("old")));
+        assert!(!review_plan_ready_with_head(&job, Some("new")));
+        job["review"]["outcome"] = json!("stale");
+        job["tasks"][0]["state"] = json!("SUCCEEDED");
+        assert!(!review_plan_ready_with_head(&job, Some("old")));
+        assert!(review_plan_ready_with_head(&job, Some("new")));
     }
     #[test]
     fn failed_historical_plans_do_not_block_review_of_new_committed_head() {

@@ -12,7 +12,7 @@ failure, not proof that a human should be contacted. This is separate from
 Relay's durable `task escalate` action, which the Troubleshooter may use only
 when it has concrete evidence of an owner-only boundary. A Neo deployment may
 select `["/opt/homebrew/bin/neo","escalation"]` as its executor, but Relay
-cannot assume Neo exists. Never pass arbitrary Task text as a Shell command.
+cannot assume Neo exists. By default the diagnostic executor returns the human action without notifying; the durable BLOCKED Troubleshooter gate owns notification and retry. A deployment can configure its notifier through the Relay Skill. Never pass arbitrary Task text as a Shell command.
 
 ## Principles and ownership
 

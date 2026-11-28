@@ -165,3 +165,40 @@ fn failed_historical_plan_does_not_block_new_sha_review_after_scoped_fix() {
     runtime.runtime.close().unwrap();drop(runtime);drop(host);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn failed_targeted_revision_does_not_create_duplicate_final_review() {
+    let suffix=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir=std::env::temp_dir().join(format!("rust2-review-same-head-{}-{suffix}",std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let host=Arc::new(ReviewSqliteHost{file:dir.join("review.sqlite"),emitted:Mutex::new(vec![])});
+    let stamp="2026-11-28T00:00:00Z";
+    let mut job=json!({"id":"41","repository":"fixture","state":"ACTIVE","title":"Recovery",
+        "objective":"Fix finding","priority":"P2","headSha":"old-head","createdAt":stamp,"updatedAt":stamp,
+        "tasks":[{"id":"1","jobId":"41","kind":"work","agentName":"implementation","state":"SUCCEEDED"},
+            {"id":"2","jobId":"41","kind":"work","agentName":"job-acceptance-reviewer","state":"SUCCEEDED","reviewHeadSha":"old-head"},
+            {"id":"3","jobId":"41","kind":"work","agentName":"implementation","state":"FAILED","attempt":1},
+            {"id":"4","jobId":"41","kind":"work","agentName":"troubleshooter","state":"CANCELLED","parentTaskId":"3","recoveryForAttempt":1}],
+        "plans":[],"reviewEnabled":true,"review":{"outcome":"changes_required","headSha":"old-head","taskId":"2","revisionDisposition":"targeted"},
+        "reviewRevisionRounds":[{"reviewTaskId":"2","status":"changes_required","headSha":"old-head"}]});
+    host.store().save_job(&job).unwrap();
+    let route=json!({"candidate":{"workerId":"mock-reviewer","adapter":"codex","runtime":"codex","capabilities":["model"]},
+        "selection":{"workerId":"mock-reviewer","selectedBy":"fixture"},
+        "routing":{"provider":"mock","model":"mock-reviewer","reasoning":"medium"}});
+    let graph=Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow");
+    let runtime=ReconcilerReviewBase::new(graph,&dir,&dir,&dir,&dir,
+        vec![],json!({"owner":"relay"}),Arc::clone(&host));
+    for head in ["old-head","new-head"] {
+        let effect=runtime.ensure_final_review("41",Some(head),Some(&route)).unwrap();
+        assert!(effect.events.is_empty());
+        assert_eq!(host.load_job("41").unwrap()["tasks"].as_array().unwrap().len(),4);
+    }
+    // The graph's settled/stale state is the only targeted re-review path.
+    job["review"]["outcome"]=json!("stale");
+    job["tasks"][2]["state"]=json!("SUCCEEDED");
+    host.store().save_job(&job).unwrap();
+    assert!(runtime.ensure_final_review("41",Some("old-head"),Some(&route)).unwrap().events.is_empty());
+    assert_eq!(runtime.ensure_final_review("41",Some("new-head"),Some(&route)).unwrap().events.len(),1);
+    runtime.runtime.close().unwrap();drop(runtime);drop(host);
+    std::fs::remove_dir_all(dir).unwrap();
+}

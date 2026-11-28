@@ -11,6 +11,67 @@ pub struct EscalationNotifierConfig {
     pub url: Url,
     pub token: Option<String>,
 }
+/// Operator-selected transport. Keep Neo-specific payload translation outside Relay.
+#[derive(Debug, Clone)]
+pub enum NotificationTransport {
+    Http(EscalationNotifierConfig),
+    Command(crate::cli_escalation::EscalationCommand),
+}
+impl NotificationTransport {
+    pub fn from_environment(env: &HashMap<String,String>) -> Result<Option<Self>,String> {
+        let http = escalation_notifier_from_environment(env)?;
+        let command = crate::cli_escalation::configured_command(env,"AGENTS_RELAY_ESCALATION_NOTIFY_COMMAND")?;
+        match (http, command) {
+            (Some(_),Some(_)) => Err("Configure exactly one escalation notification transport".into()),
+            (Some(config),None) => Ok(Some(Self::Http(config))),
+            (None,Some(config)) => Ok(Some(Self::Command(config))),
+            (None,None) => Ok(None),
+        }
+    }
+    pub fn send(&self,request:&Value)->Result<Value,String>{
+        match self {
+            Self::Http(config)=>send_escalation_notification(config,request),
+            Self::Command(config)=>send_command(config,request),
+        }
+    }
+}
+fn send_command(config:&crate::cli_escalation::EscalationCommand,request:&Value)->Result<Value,String>{
+    use crate::owned_process::{OwnedProcessManager,OwnedProcessOptions,TerminationReason};
+    use std::{io::Read,thread};
+    let private=crate::cli_escalation::PrivateHandoffDirectory::new()?;
+    let file=private.write_private("notification.json",&request.to_string())?;
+    let mut args=config.prefix_args.iter().map(String::as_str).collect::<Vec<_>>();
+    args.extend(["--request-file",&file]);
+    let mut manager=OwnedProcessManager::default();
+    let child=manager.spawn_owned_process_piped(&config.executable,&args,OwnedProcessOptions{
+        invocation:"escalation.notify".into(),timeout_ms:Some(30_000),grace_ms:100,
+        ..Default::default()
+    })?;
+    let stdout=child.take_stdout().ok_or("Notification command stdout unavailable")?;
+    let mut stderr=child.take_stderr().ok_or("Notification command stderr unavailable")?;
+    let out=thread::spawn(move||{
+        let mut data=Vec::new();
+        stdout.take(16385).read_to_end(&mut data).map(|_|data)
+    });
+    let err=thread::spawn(move||{let _=std::io::copy(&mut stderr,&mut std::io::sink());});
+    if !child.wait_for_leader(Duration::from_secs(32)){
+        child.terminate(TerminationReason::Timeout,Some(0));
+        return Err("Notification command timed out".into());
+    }
+    let status=child.exit_status()?.ok_or("Notification command missing exit status")?;
+    child.terminate(TerminationReason::Cancel,None);
+    let data=out.join().map_err(|_|"Notification output reader failed")?.map_err(|_|"Notification output unavailable")?;
+    let _=err.join();
+    if !status.success() || data.len()>16384 {return Err("Notification command failed or exceeded output limit".into());}
+    let response:Value=serde_json::from_slice(&data).map_err(|_|"Notification command returned invalid JSON")?;
+    verified_receipt(&response)
+}
+fn verified_receipt(value:&Value)->Result<Value,String>{
+    if value.get("delivered")!=Some(&Value::Bool(true)) || !receipt_valid(value) {
+        return Err("Notification endpoint did not provide a verified delivery ID".into());
+    }
+    Ok(json!({"channel":value.get("channel"),"deliveryId":value.get("deliveryId"),"deliveredAt":value.get("deliveredAt")}))
+}
 fn now_iso(now: SystemTime) -> String {
     DateTime::<Utc>::from(now).to_rfc3339_opts(SecondsFormat::Millis, true)
 }
@@ -93,10 +154,7 @@ pub fn send_escalation_notification(
     }
     let value:Value=response.body_mut().read_json()
         .map_err(|error|error.to_string())?;
-    if value.get("delivered")!=Some(&Value::Bool(true)) || !receipt_valid(&value) {
-        return Err("Notification endpoint did not provide a verified delivery ID".into());
-    }
-    Ok(json!({"channel":value.get("channel"),"deliveryId":value.get("deliveryId"),"deliveredAt":value.get("deliveredAt")}))
+    verified_receipt(&value)
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -112,8 +170,10 @@ pub enum NotificationMutation {
 }
 
 pub fn candidate_notifications(job: &Value) -> Vec<Value> {
+    if matches!(job["state"].as_str(),Some("COMPLETED"|"CANCELLED"|"FAILED")) {return vec![];}
     job.get("tasks").and_then(Value::as_array).into_iter().flatten()
         .filter(|task|task.get("agentName").and_then(Value::as_str)==Some("troubleshooter")
+            && task.get("state").and_then(Value::as_str)==Some("BLOCKED")
             && task.get("escalation").is_some_and(pending))
         .cloned().collect()
 }
@@ -179,4 +239,32 @@ where Notify: Fn(&Value)->Result<Value,String>,
         }
     }
     Ok(counts)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn command_transport_is_explicit_and_requires_verified_receipt(){
+        let mut env=HashMap::from([("AGENTS_RELAY_ESCALATION_NOTIFY_COMMAND".into(),
+            "[\"/bin/echo\",\"unused\"]".into())]);
+        assert!(matches!(NotificationTransport::from_environment(&env).unwrap(),
+            Some(NotificationTransport::Command(_))));
+        env.insert("AGENTS_RELAY_ESCALATION_NOTIFY_URL".into(),"https://example.invalid".into());
+        assert!(NotificationTransport::from_environment(&env).is_err());
+        assert!(verified_receipt(&json!({"accepted":true})).is_err());
+        assert!(verified_receipt(&json!({"delivered":true,"channel":"apns","deliveryId":"test",
+            "deliveredAt":"2026-11-28T10:00:00Z"})).is_ok());
+    }
+    #[test]
+    fn cancelled_or_terminal_escalation_does_not_notify(){
+        let mut job=json!({"state":"ACTIVE","tasks":[{"agentName":"troubleshooter",
+            "state":"CANCELLED","escalation":{"status":"pending","notification":{"status":"pending"}}}]});
+        assert!(candidate_notifications(&job).is_empty());
+        job["tasks"][0]["state"]=json!("BLOCKED");
+        assert_eq!(candidate_notifications(&job).len(),1);
+        job["state"]=json!("COMPLETED");
+        assert!(candidate_notifications(&job).is_empty());
+    }
 }
