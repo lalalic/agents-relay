@@ -109,6 +109,20 @@ pub fn needs_lifecycle_reconciliation(
         ||!pending_troubleshooter_retries(job).is_empty(){
         return Ok(true);
     }
+    // An all-terminal Task set can still have a pending revision lifecycle
+    // transition. The review-create guard intentionally rejects an unsettled
+    // round, so it cannot by itself admit the reconciliation that settles it.
+    // Probe the same Graph-owned reducers on a disposable snapshot; only the
+    // Reconciler may persist their effects under the authoritative CAS.
+    if field(job,"state")=="ACTIVE"
+        &&job.pointer("/review/outcome").and_then(Value::as_str)==Some("changes_required")
+        &&job.pointer("/review/revisionDisposition").and_then(Value::as_str)==Some("targeted"){
+        let mut candidate=job.clone();
+        if crate::review_revision_execution::reconcile_review_revision_facts(directory,&mut candidate)?
+            ||crate::review_revision_settlement::settle_review_revision_round(directory,&mut candidate,3,2)?{
+            return Ok(true);
+        }
+    }
     if field(job,"state")=="ACTIVE" &&field(job,"headSha").is_empty()
         &&!field(job,"projectRoot").is_empty()
         &&job.get("reviewEnabled")!=Some(&Value::Bool(false))

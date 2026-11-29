@@ -204,9 +204,9 @@ fn settled_targeted_revision_queues_rereview_without_any_router() {
     let new="2222222222222222222222222222222222222222";
     let job=json!({"id":"41","repository":"fixture","projectRoot":dir,
         "state":"ACTIVE","title":"Revision regression","objective":"Correct findings",
-        "priority":"P2","headSha":new,"reviewEnabled":true,"plans":[],
+        "priority":"P2","headSha":new,"reviewEnabled":true,"plans":[{"id":"plan-1","round":1,"status":"SUCCEEDED","objectiveStatus":"in_progress"}],
         "tasks":[
-            {"id":"1","jobId":"41","kind":"work","agentName":"implementation","state":"SUCCEEDED","adapter":"codex"},
+            {"id":"1","jobId":"41","kind":"work","agentName":"implementation","state":"SUCCEEDED","adapter":"codex","planningDecisionId":"plan-1"},
             {"id":"2","jobId":"41","kind":"work","agentName":"job-acceptance-reviewer","state":"SUCCEEDED","adapter":"codex","reviewHeadSha":old,
                 "threadId":"38f84f9e-410d-4e36-96e0-a420594a102d"},
             {"id":"3","jobId":"41","kind":"work","agentName":"implementation","state":"SUCCEEDED","adapter":"codex",
@@ -220,11 +220,37 @@ fn settled_targeted_revision_queues_rereview_without_any_router() {
         "reviewRevisionRequests":[{"requestId":"r1","reviewTaskId":"2","reviewHeadSha":old,
             "originalTaskId":"1","revisionTaskId":"3","status":"running"}],
         "reviewRevisionRounds":[{"reviewTaskId":"2","headSha":old,"status":"changes_required","requestIds":["r1"]}]});
+    // The daemon Pool must admit the all-terminal snapshot before the
+    // Reconciler can settle the request; a direct Reconciler test alone
+    // misses the admission deadlock seen after a delivered revision.
+    use agents_relay_rust2::pool::{needs_lifecycle_reconciliation,RepositoryWorkerPool};
+    assert!(needs_lifecycle_reconciliation(&graph,&job,0).unwrap());
+    let mut verified=job.clone();
+    verified["reviewRevisionRequests"][0]["status"]=json!("verified");
+    assert!(needs_lifecycle_reconciliation(&graph,&verified,0).unwrap());
+    let mut paused=job.clone();
+    paused["pause"]=json!({"generation":1,"requestedAt":"2026-11-28T20:00:00Z"});
+    assert!(!needs_lifecycle_reconciliation(&graph,&paused,0).unwrap());
+    let mut awaiting=job.clone();
+    awaiting["reviewRevisionRequests"][0]["revisionTaskId"]=json!("missing");
+    assert!(!needs_lifecycle_reconciliation(&graph,&awaiting,0).unwrap());
     let mut reconciler=Reconciler::new(&graph,&dir,&dir,&dir,&dir,
         json!({"owner":"test","maxConcurrent":0,"reviewer":{"workerId":"codex","adapter":"codex",
             "routing":{"provider":"openai","model":"gpt-6-luna"},"requirements":{"capabilities":["model"]}}}));
-    let first=reconciler.reconcile_snapshot(&job,Some(new),&dir,
-        &json!({"workspaceRoot":dir}),&[],&[],None).unwrap();
+    let mut pool=RepositoryWorkerPool::new(1,graph.clone());
+    let mut first=None;
+    let admitted=pool.reconcile_discovered(&[json!({"job":job})],
+        |_|Ok(Some(job.clone())),|id,capacity|{
+            assert_eq!(id,"41");
+            assert_eq!(capacity,0);
+            let result=reconciler.reconcile_snapshot(&job,Some(new),&dir,
+                &json!({"workspaceRoot":dir}),&[],&[],None)?;
+            let next=result.job.clone();
+            first=Some(result);
+            Ok(next)
+        }).unwrap();
+    assert_eq!(admitted.len(),1);
+    let first=first.expect("Pool must admit settlement work");
     assert_eq!(first.job["reviewRevisionRequests"][0]["status"],"verified");
     assert_eq!(first.job["review"]["outcome"],"pending");
     assert_eq!(first.job["tasks"].as_array().unwrap().len(),4);
