@@ -104,6 +104,17 @@ directory AGENTS.md discovery with `project_doc_max_bytes=0`.
 Explicitly declared Context still loads through the shared Builder.
 The Codex Harness documents `neo skill list` as a Skill discovery entry.
 
+**Neo profile (managed Codex adapter):** Once the Router selects
+`profile=neo`, the Neo Profile Builder renders the shared effective Agent,
+mandatory Contracts, current execution bootstrap, required Skill discovery and
+assignment into the final User prompt. The generic Models Gateway forwards
+only that latest User message. It does not receive or require Relay semantics.
+Fresh, resumed and corrective Worker/Planner turns use the same profile
+boundary. Resume resends the current canonical execution snapshot (not chat
+history) because previous threads may lack the role and execution bindings
+change. This is ordinary user-message authority, not privileged ChatGPT
+System/Developer delivery. Other profiles retain native Codex layers.
+
 **XChat / WebChat:** The Neo XChat Bootstrap provides Global rules,
 Harness instructions and a discoverable Skills List. Relay and XChat
 reuse canonical Agent/Contract selection, but a WebChat ordinary message

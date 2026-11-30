@@ -152,6 +152,20 @@ fn codex_profiles_resolve_same_inherited_contract_and_checkout() {
     assert!(args.iter().any(|a| a.starts_with("developer_instructions=") && a.contains("# Revision Agent")));
     assert!(args.iter().any(|a| a == original_thread));
     assert!(args.iter().any(|a| a == "resume"));
+    // Same canonical inherited role and bound revision are visible to the
+    // gateway which only forwards the final user message for profile neo.
+    let neo = json!({"provider":"neo-local","model":"neo","profile":"neo"});
+    for thread in [None, Some(original_thread)] {
+        let args = agents_relay_rust2::native_codex_thread::build_codex_turn_args(
+            &neo, checkout.to_str().unwrap(), thread, &revised).unwrap();
+        let user = args.last().unwrap();
+        assert!(user.contains("PARENT editor CONTRACT"));
+        assert!(user.contains("PROJECT editor CONTRACT"));
+        assert!(user.contains("# Revision Agent"));
+        assert!(user.contains("<execution-bootstrap>"));
+        assert!(user.contains("job/91/task/92/execution/exec-1"));
+        assert!(!args.iter().any(|a| a.starts_with("developer_instructions=")));
+    }
     // Other task kinds are not revisions, even with a similarly named title.
     job["tasks"][0]["revision"]["kind"] = json!("other");
     let ordinary = native_codex_managed_prompt(&db, &job, &job["tasks"][0], &checkout, &roots).unwrap();

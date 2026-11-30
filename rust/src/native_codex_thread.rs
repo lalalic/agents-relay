@@ -76,8 +76,20 @@ pub fn build_codex_turn_args(
     } else {
         args.extend(["-C".into(), cwd.into(), "--".into(), layers.user.clone()]);
     }
-    crate::codex_context_builder::apply_prompt_layers(&mut args, layers)?;
+    apply_profile_prompt(&mut args, route, layers)?;
     Ok(args)
+}
+/// Shared delivery boundary for managed Workers and Planner, fresh or resumed.
+pub fn apply_profile_prompt(
+    argv: &mut Vec<String>,
+    route: &Value,
+    layers: &crate::agent_prompt_builder::PromptLayers,
+) -> Result<(), String> {
+    if field(route, "profile") == "neo" {
+        crate::neo_profile_builder::apply(argv, layers)
+    } else {
+        crate::codex_context_builder::apply_prompt_layers(argv, layers)
+    }
 }
 pub fn valid_thread_id(id: &str) -> bool {
     // Codex JSONL emits UUID thread IDs. Never interpret a Task-supplied

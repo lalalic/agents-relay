@@ -116,6 +116,35 @@ fn native_planner_honors_router_selected_model_profile_and_reasoning() {
 }
 
 #[test]
+#[cfg(unix)]
+fn neo_profile_planner_delivers_role_in_user_prompt_to_process() {
+    use agents_relay_rust2::native_script_planner::run_native_codex_planner_with_route;
+    use std::os::unix::fs::PermissionsExt;
+    let (root, project, db) = fixture();
+    fs::write(project.join("agents/planner.agent.md"),
+        "---\nname: planner\nextends: planner\nmode: extend\n---\n# Planner\nUse matching Plan context and apply CLI only; never invent receipts.\n").unwrap();
+    fs::write(project.join("AGENTS.md"), "Planner project context").unwrap();
+    let fake = root.join("fake-codex");
+    let captured = root.join("captured-user.txt");
+    fs::write(&fake, format!(
+        "#!/bin/sh\nfor arg in \"$@\"; do last=\"$arg\"; case \"$arg\" in developer_instructions=*) exit 9;; esac; done\nprintf '%s' \"$last\" > {}\nexit 7\n",
+        captured.display())).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let route = json!({"model":{"provider":"neo-local","model":"neo",
+        "reasoning":"medium","profile":"neo"},
+        "selection":{"adapter":"codex","workerId":"codex"}});
+    let graph = Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow");
+    let _ = run_native_codex_planner_with_route(
+        &db, &root.join("stores"), &graph, "903", "plan-1", &fake, 4000, Some(route));
+    let user = fs::read_to_string(&captured).expect("Neo Planner must launch with user prompt");
+    assert!(user.contains("Use matching Plan context and apply CLI only"));
+    assert!(user.contains("<execution-bootstrap>"));
+    assert!(user.contains("Plan: plan-1"));
+    assert!(user.contains("not privileged ChatGPT messages"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn native_planner_requires_explicit_executable() {
     let (root, _project, db) = fixture();
     let graph = Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow");

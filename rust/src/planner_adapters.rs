@@ -318,7 +318,7 @@ impl AgentObjectivePlanner {
             argv.splice(2..2,crate::native_codex_thread::codex_route_arguments(model)?);
         }
         if previous.is_none() {
-            crate::codex_context_builder::apply_prompt_layers(&mut argv, &current)?;
+            crate::native_codex_thread::apply_profile_prompt(&mut argv, route, &current)?;
         }
         let cwd = context
             .pointer("/executionContext/project/gitRoot")
