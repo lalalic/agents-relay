@@ -16,7 +16,7 @@ assert(path.isAbsolute(fixture)&&path.basename(fixture).startsWith('relay-browse
 assert((await stat(path.join(fixture,'relay.sqlite'))).isFile());
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const listen=async server=>{server.listen(0,'127.0.0.1');await once(server,'listening');return server.address().port;};
-const close=async server=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));};
+const close=async server=>{await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});};
 const eventually=async(fn,ms=12000)=>{const until=Date.now()+ms;let error;do{try{const result=await fn();if(result)return result;}catch(e){error=e;}await wait(100);}while(Date.now()<until);throw error||new Error('condition did not converge');};
 const release=(version,sha,timestamp,jobId)=>({cursor:1,event:{version:1,kind:'release',type:'package.published',status:'succeeded',event_id:'release:fixture:'+sha+':package.published',timestamp,source:{id:'release/fixture/'+sha},...(jobId?{job_id:jobId}:{}),data:{package:'fixture',version,sha,registry:'native'}}});
 
@@ -487,5 +487,7 @@ test('Real Chrome / native SQLite Dashboard', {timeout:120000},async t=>{
     });
     assert.deepEqual(errors,[],'browser page errors');
   }catch(error){console.error(daemonLog);if(page)console.error((await page.locator('body').innerText().catch(()=>'' )).slice(0,5000));throw error;}
-  finally{await chrome?.close();await stop();await close(proxy);await close(bus);}
+  // Close the fixture upstream and SSE streams before waiting on browser shutdown.
+  // In-flight intercepted HTTP requests must not keep Playwright's close pending.
+  finally{await stop();await close(proxy);await close(bus);await chrome?.close();}
 });
