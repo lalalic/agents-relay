@@ -68,17 +68,17 @@ where Record:FnMut(u32)->Result<(),String>, Progress:FnMut(&Value)->Result<(),St
     let stdout=worker.take_stdout().ok_or("Script runner stdout not owned")?;
     let (tx,rx)=mpsc::sync_channel(32);
     let reader=thread::spawn(move||{
-        let mut stdout=BufReader::new(stdout.take(8*1024*1024+1));
+        let mut stdout=BufReader::new(stdout);
         loop {
             let mut line=Vec::new();
-            let n=stdout.read_until(b'\n',&mut line).map_err(|e|e.to_string())?;
+            let n=(&mut stdout).take(8*1024*1024+1).read_until(b'\n',&mut line).map_err(|e|e.to_string())?;
+            if n>8*1024*1024 {return Err("Script frame exceeded 8MB".into());}
             if n==0 {break;}
             if tx.send(line).is_err(){break;}
         }
         Ok::<(),String>(())
     });
     let mut reply=None;
-    let mut total=0usize;
     let mut previous=None;
     loop{
         if cancelled.load(Ordering::Acquire){
@@ -87,8 +87,6 @@ where Record:FnMut(u32)->Result<(),String>, Progress:FnMut(&Value)->Result<(),St
         }
         match rx.recv_timeout(Duration::from_millis(15)){
             Ok(line)=>{
-                total+=line.len();
-                if total>8*1024*1024{return Err("Script result exceeded 8MB".into());}
                 if line.iter().all(|b|b.is_ascii_whitespace()){continue;}
                 let frame:Value=serde_json::from_slice(&line).map_err(|e|
                     format!("Script Worker returned invalid JSON: {e}"))?;

@@ -142,7 +142,7 @@ fn write_output(path:&Path,value:&Value)->Result<(),String>{
     fs::write(path,encoded).map_err(|e|e.to_string())
 }
 /// The caller-provided invoker runs the actual trusted .agent.mjs module
-/// with `{input,signal,runCommand,progress}`. Rust owns input/output/event validation;
+/// with `{input,signal,runCommand,progress,progressCommand}`. Rust owns input/output/event validation;
 /// a JS Agent is an explicit external Worker, not the Relay daemon itself.
 pub fn launch_script_task<Invoke,Emit>(
     task:&Value,context:&Value,roots:&Value,

@@ -71,16 +71,21 @@ fn script_cancellation_has_no_delayed_effect(){
 }
 
 #[test]
-fn script_progress_and_chunked_cli_progress_arrive_before_result(){
+fn script_progress_and_command_callback_arrive_before_result(){
     let (root,script)=fixture(r#"import {existsSync} from 'node:fs';
-        export async function run({input,progress,runCommand}) {
+        export async function run({input,progress,progressCommand,runCommand}) {
             progress({phase:'prepare',message:'Preparing'});
             progress({phase:'prepare',message:'Preparing'});
             progress({phase:'invalid',message:'Invalid count',completed:2,total:1});
-            const command=await runCommand([process.execPath,'-e',
-                String.raw`process.stderr.write('ordinary log\n');process.stderr.write('{"type":"progress","phase":"render",');setTimeout(()=>process.stderr.write('"message":"渲染","completed":1,"total":2}\n'),60)`],
-                input.root,{onProgress:progress});
-            if(command.code!==0 || !command.stderr.includes('ordinary log'))throw Error('command failed');
+            const template=JSON.parse(progressCommand);
+            const argv=template.map(arg=>arg.replace(/\{(phase|message|completed|total)\}/g,
+              (_,key)=>({phase:'render',message:'渲染',completed:'1',total:'2'})[key]));
+            const command=await runCommand(argv,input.root);
+            if(command.code!==0 || command.stderr)throw Error('callback command failed');
+            const noisy=await runCommand([process.execPath,'-e',
+                "process.stderr.write('x'.repeat(2*1024*1024));process.stderr.write('\\nError: unsupported subtitle\\n');process.exitCode=1"],input.root);
+            if(noisy.code!==1||noisy.stderr.length>8192||noisy.error!=='Error: unsupported subtitle')
+                throw Error('unbounded or inaccurate stderr handling: '+JSON.stringify({code:noisy.code,error:noisy.error}));
             for(let n=0;n<100&&!existsSync(input.release);n++)await new Promise(r=>setTimeout(r,50));
             if(!existsSync(input.release))throw Error('progress not delivered live');
             return {status:'COMPLETED',output:{},artifacts:{}};

@@ -23,9 +23,11 @@ Every Implementation, Reviewer, and Troubleshooter execution publishes `task.sta
 `task.started` and `task.progress` reset the Task inactivity timeout only when Relay accepts the event for the exact current execution. Progress is nonterminal, must be newer than the last accepted progress event, and cannot extend a terminal or stale execution.
 
 For native Script Shortcuts, call `context.progress({phase, message, completed?, total?})`
-for meaningful work milestones. For long commands emitting newline-delimited JSON
-records to stderr, call `context.runCommand(argv, absoluteCwd, {onProgress: context.progress})`.
-Only records with `type: "progress"` are forwarded; other output remains diagnostic.
+for meaningful work milestones. For a long command supporting an argv callback template,
+pass `context.progressCommand` (e.g. Markcut `--log`) to the command. The
+execution-local callback invokes the host's progress function without logging progress
+to stdout/stderr. Command stderr is a bounded failure-only diagnostic tail;
+`context.runCommand` returns a concise `error` on nonzero exit.
 Both count fields are optional together; when supplied they are non-negative
 integers with `0 <= completed <= total` and `total > 0`.
 The native host validates and deduplicates progress and binds the current execution
