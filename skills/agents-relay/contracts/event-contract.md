@@ -22,6 +22,15 @@ Every Implementation, Reviewer, and Troubleshooter execution publishes `task.sta
 
 `task.started` and `task.progress` reset the Task inactivity timeout only when Relay accepts the event for the exact current execution. Progress is nonterminal, must be newer than the last accepted progress event, and cannot extend a terminal or stale execution.
 
+For native Script Shortcuts, call `context.progress({phase, message, completed?, total?})`
+for meaningful work milestones. For long commands emitting newline-delimited JSON
+records to stderr, call `context.runCommand(argv, absoluteCwd, {onProgress: context.progress})`.
+Only records with `type: "progress"` are forwarded; other output remains diagnostic.
+Both count fields are optional together; when supplied they are non-negative
+integers with `0 <= completed <= total` and `total > 0`.
+The native host validates and deduplicates progress and binds the current execution
+identity; Shortcuts must not construct lifecycle event sources themselves.
+
 - `task.completed`: assigned responsibility finished and its role-specific output is durable, regardless of whether a reviewed artifact passed.
   **DAG child Tasks (`dagNode`) must use the common Relay completion command** `agents-relay task complete --repo REPO --id JOB --task-id TASK --execution-id EXEC [--summary TEXT]` with no `--commit-sha`. The daemon validates the declared result file, its structured `status`/`output`/`artifacts` contract, string artifact file paths, and the project-declared Stage validator, then performs Graph/SQLite completion and publishes the event. Direct `task.completed` from a DAG Model Worker is ignored by Relay and cannot complete the Task. Validation failure returns a repairable error to the same Worker execution; it must correct the output and call `task complete` again. The native Script Adapter uses the identical pre-completion verifier before its internally generated terminal event.
   For newly created source Tasks with `gitDeliveryRequired=true`, do **not** publish `task.completed` directly. Complete through `agents-relay task complete --repo ... --id ... --task-id ... --execution-id ... --commit-sha ... --summary ...` after a fresh Git commit. Relay validates the commit and emits the correlated Task completion itself; direct Event Bus completion is rejected.

@@ -128,6 +128,16 @@ fn verified_worker_outbox_event(key:&str,kind:&str,event:&Value)->bool{
             &&event.get("parent_task_id").is_none_or(Value::is_null)
             &&field(event,"status")==if succeeded{"succeeded"}else{"failed"};
     }
+    if event_type=="task.progress" {
+        let prefix=format!("script-event/{job}/{task}/");
+        if let Some(execution)=key.strip_prefix(&prefix)
+            .and_then(|rest|rest.strip_suffix(&format!("/task.progress/{event_id}"))){
+            return !execution.is_empty()
+                &&event.pointer("/source/id").and_then(Value::as_str)
+                    ==Some(crate::execution_event_identity::execution_event_source(
+                        job,task,execution).as_str());
+        }
+    }
     let (prefix,allowed)=if matches!(event_type,"task.started"|"task.completed"|"task.failed"){
         (format!("script-event/{job}/{task}/"),true)
     }else{(String::new(),false)};
@@ -2264,6 +2274,8 @@ mod verified_worker_outbox_tests {
             "task.started",&event));
         let mut progress=event.clone();progress["type"]=json!("task.progress");
         assert!(verified_worker_outbox_event(&format!("model-event/{job}/{task}/{lease}/{id}"),
+            "task.progress",&progress));
+        assert!(verified_worker_outbox_event(&format!("script-event/{job}/{task}/{lease}/task.progress/{id}"),
             "task.progress",&progress));
         assert!(!verified_worker_outbox_event(&format!("script-event/{job}/{task}/{lease}/task.progress"),
             "task.progress",&progress));

@@ -1,6 +1,6 @@
 //! Genuine trusted JS Shortcut module invoked as an owned process group from
 //! Rust, not a Node daemon. All fixtures live under caller-owned temp roots.
-use agents_relay_rust2::native_script_worker::invoke_trusted_script;
+use agents_relay_rust2::native_script_worker::{invoke_trusted_script,invoke_trusted_script_with_progress};
 use serde_json::json;
 use std::{env,fs,path::{Path,PathBuf},sync::{Arc,atomic::{AtomicBool,Ordering}},thread,time::{Duration,SystemTime,UNIX_EPOCH}};
 fn node()->PathBuf {
@@ -67,5 +67,34 @@ fn script_cancellation_has_no_delayed_effect(){
     assert!(err.contains("cancelled"),"{err}");
     thread::sleep(Duration::from_millis(260));
     assert!(!late.exists(),"Owned subprocess kept executing after cancellation");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn script_progress_and_chunked_cli_progress_arrive_before_result(){
+    let (root,script)=fixture(r#"import {existsSync} from 'node:fs';
+        export async function run({input,progress,runCommand}) {
+            progress({phase:'prepare',message:'Preparing'});
+            progress({phase:'prepare',message:'Preparing'});
+            progress({phase:'invalid',message:'Invalid count',completed:2,total:1});
+            const command=await runCommand([process.execPath,'-e',
+                String.raw`process.stderr.write('ordinary log\n');process.stderr.write('{"type":"progress","phase":"render",');setTimeout(()=>process.stderr.write('"message":"渲染","completed":1,"total":2}\n'),60)`],
+                input.root,{onProgress:progress});
+            if(command.code!==0 || !command.stderr.includes('ordinary log'))throw Error('command failed');
+            for(let n=0;n<100&&!existsSync(input.release);n++)await new Promise(r=>setTimeout(r,50));
+            if(!existsSync(input.release))throw Error('progress not delivered live');
+            return {status:'COMPLETED',output:{},artifacts:{}};
+        }"#);
+    let release=root.join("release");
+    let mut seen=Vec::new();
+    let result=invoke_trusted_script_with_progress(&node(),&script,
+        &json!({"root":root,"release":release}),&AtomicBool::new(false),|_|Ok(()),|data|{
+            seen.push(data.clone());
+            if seen.len()==2 {fs::write(&release,"live").unwrap();}
+            Ok(())
+        }).unwrap();
+    assert_eq!(result["status"],"COMPLETED");
+    assert_eq!(seen,vec![json!({"phase":"prepare","message":"Preparing"}),
+        json!({"phase":"render","message":"渲染","completed":1,"total":2})]);
     fs::remove_dir_all(root).unwrap();
 }

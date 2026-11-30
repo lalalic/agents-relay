@@ -300,3 +300,49 @@ fn review_capability_is_resolved_at_claim_and_delivered_to_script(){
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[test]
+fn real_shortcut_progress_is_durable_while_task_is_running(){
+    let (root,project,db)=fixture();
+    let release=root.join("release");
+    fs::write(project.join("agents/.shortcut/fixture.agent.mjs"),format!(r#"
+        import {{existsSync}} from 'node:fs';
+        export async function run({{progress}}) {{
+          progress({{phase:'normalize',message:'First file',completed:1,total:2}});
+          await new Promise(r=>setTimeout(r,80));
+          progress({{phase:'normalize',message:'Second file',completed:2,total:2}});
+          for(let n=0;n<200&&!existsSync({release:?});n++)await new Promise(r=>setTimeout(r,50));
+          if(!existsSync({release:?}))throw Error('no live durable progress');
+          return {{status:'COMPLETED',output:{{}},artifacts:{{}}}};
+        }}"#,release=release.to_str().unwrap())).unwrap();
+    let store=SQLiteRelayStore::open(&db,Some("17")).unwrap();
+    let job=make_job(&project,&root);store.save_job(&job).unwrap();
+    let mut reconciler=Reconciler::new(graph(),root.join("stores"),root.join("profiles"),
+        root.join("routing.json"),root.join("rules.md"),json!({"owner":"native-progress-test"}));
+    let claimed=reconciler.claim_task_execution(&job,"2").unwrap().unwrap();
+    store.save_job(&claimed).unwrap();
+    let task=claimed["tasks"][0].clone();
+    let execution=task["executionId"].as_str().unwrap().to_owned();
+    let key=format!("script-event/17/2/{execution}/task.progress/%");
+    let worker_db=db.clone();
+    let worker=std::thread::spawn(move||run_claimed_script_task(&worker_db,&graph(),&claimed,&task,
+        &PathBuf::from(env::var("AGENTS_RELAY_SCRIPT_NODE").unwrap()),20000));
+    let mut observed=false;
+    for _ in 0..100 {
+        let table_exists:bool=store.db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_event_outbox')",
+            [],|row|row.get(0)).unwrap();
+        let count:i64=if table_exists {store.db.query_row("SELECT COUNT(*) FROM workflow_event_outbox WHERE event_key LIKE ?1",
+            [&key],|row|row.get(0)).unwrap()}else{0};
+        if count==2 {
+            let live=store.load_job("17").unwrap().unwrap();
+            observed=live["tasks"][0]["state"]=="RUNNING" && live["tasks"][0]["lastProgressAt"].is_string();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    fs::write(&release,"release").unwrap();
+    assert!(worker.join().unwrap().is_ok());
+    assert!(observed,"Both progress events must be committed before terminal result");
+    assert_eq!(store.load_job("17").unwrap().unwrap()["tasks"][0]["state"],"SUCCEEDED");
+    fs::remove_dir_all(root).unwrap();
+}

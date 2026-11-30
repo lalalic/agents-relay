@@ -3,7 +3,7 @@
 //! A Worker's stdout or exit code is never sufficient to complete a Task;
 //! only the exact source-execution Event enters the canonical Graph.
 use crate::{
-    native_script_worker::invoke_trusted_script_recorded,
+    native_script_worker::invoke_trusted_script_with_progress,
     execution_process_tracker::{monitor_execution_process,ExecutionGuard},
     task_transitions::try_transition_task_event,
     worker_failure_recovery::{classify_worker_launch_failure,apply_launch_failure_mutation},
@@ -52,8 +52,11 @@ pub fn persist_native_script_event(
         validated_event["data"]["dag_result_proof"]=proof.clone();
     }
     let event=&validated_event;
+    let suffix=if field(event,"type")=="task.progress"{
+        format!("task.progress/{}",field(event,"event_id"))
+    }else{field(event,"type").to_string()};
     let durable_event=json!({
-        "key":format!("script-event/{job_id}/{task_id}/{execution_id}/{}",field(event,"type")),
+        "key":format!("script-event/{job_id}/{task_id}/{execution_id}/{suffix}"),
         "event":event,
     });
     let recorded=scope.commit_workflow_mutation_and_events(job_id,|fresh|{
@@ -133,7 +136,7 @@ pub fn run_claimed_script_task(
             job_id,task_id,execution_id,event).map(|_|())
     };
     let mut invoke=|script:&Path,input:&Value,signal:&AtomicBool|{
-        let run=invoke_trusted_script_recorded(interpreter,script,input,signal,
+        let run=invoke_trusted_script_with_progress(interpreter,script,input,signal,
             |pid|{
                 let store=SQLiteRelayStore::open_without_claim_reset(db_path,Some(job_id))?;
                 let fresh=store.load_job(job_id)?.ok_or("Script execution Job not found")?;
@@ -160,6 +163,18 @@ pub fn run_claimed_script_task(
                     std::task::Poll::Pending=>Err(
                         "Native Script process registration unexpectedly suspended".into()),
                 }
+            },|data|{
+                let event=event_for(job_id,task_id,task.get("parentTaskId").and_then(Value::as_str),
+                    "task.progress","running",field(data,"message"),Some("orchestrator"),
+                    Some(data.clone()),Some(json!({"id":execution_event_source(job_id,task_id,execution_id),
+                        "agent":field(task,"agentName"),"component":"agents-relay"})));
+                // A progress observation must never replace a terminal result.
+                // Stale/duplicate observations are rejected by the canonical Graph.
+                if let Err(error)=persist_native_script_event(db_path,graph_directory,
+                    job_id,task_id,execution_id,&event){
+                    eprintln!("Script progress not accepted: {error}");
+                }
+                Ok(())
             });
         if let Ok(store)=SQLiteRelayStore::open_without_claim_reset(db_path,Some(job_id)){
             let _=store.finish_execution_process(job_id,task_id,execution_id,None);
