@@ -108,7 +108,12 @@ The Codex Harness documents `neo skill list` as a Skill discovery entry.
 `profile=neo`, the Neo Profile Builder renders the shared effective Agent,
 mandatory Contracts, current execution bootstrap, required Skill discovery and
 assignment into the final User prompt. The generic Models Gateway forwards
-only that latest User message. It does not receive or require Relay semantics.
+only that latest User message. The Neo profile also sends a short turn-scoped
+`You are <agent-name>. Your responsibility: ...` declaration from resolved
+Agent metadata in the generic `x-neo-enforcement-context` HTTP header (UTF-8
+hex). The Gateway places it in the existing bounded visible enforcement block,
+even when the full prompt becomes an attachment. No Relay semantics enter the
+Gateway; other profiles do not send this header.
 Fresh, resumed and corrective Worker/Planner turns use the same profile
 boundary. Resume resends the current canonical execution snapshot (not chat
 history) because previous threads may lack the role and execution bindings

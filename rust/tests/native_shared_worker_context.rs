@@ -37,12 +37,12 @@ fn codex_profiles_resolve_same_inherited_contract_and_checkout() {
     for name in ["editor", "publisher"] {
         fs::write(
             parent.join(format!("agents/{name}.agent.md")),
-            format!("---\nname: {name}\nreviewers:\n  - global-only\n---\n# PARENT {name} CONTRACT\n"),
+            format!("---\nname: {name}\ndescription: Parent {name} role\nreviewers:\n  - global-only\n---\n# PARENT {name} CONTRACT\n"),
         )
         .unwrap();
         fs::write(
             project.join(format!("agents/{name}.agent.md")),
-            format!("---\nname: {name}\nextends: {name}\n---\n# PROJECT {name} CONTRACT\n"),
+            format!("---\nname: {name}\nextends: {name}\ndescription: Effective {name} role\n---\n# PROJECT {name} CONTRACT\n"),
         )
         .unwrap();
     }
@@ -102,6 +102,9 @@ fn codex_profiles_resolve_same_inherited_contract_and_checkout() {
     job["tasks"][0]["routing"] = json!({"provider":"neo-local","profile":"neo","model":"neo"});
     let bl = native_codex_managed_prompt(&db, &job, &job["tasks"][0], &checkout, &roots).unwrap();
     assert_eq!(cl.system, bl.system);
+    let identity = bl.agent_identity.as_ref().unwrap();
+    assert_eq!(identity.name, "editor");
+    assert_eq!(identity.description, "Effective editor role");
     assert_eq!(cl.references.len(), bl.references.len());
     assert!(cl.system.contains("PARENT editor CONTRACT"));
     assert!(cl.system.contains("PROJECT editor CONTRACT"));

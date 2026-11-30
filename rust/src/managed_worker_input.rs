@@ -176,7 +176,7 @@ where
     let input = json!({
         "relayCli":cli,"eventApi":event_runtime["apiUrl"],
         "executionBootstrap":crate::agent_context::execution_bootstrap_enabled(&selected["metadata"])?,
-        "agentName":name,"suggestedSkills":selected["agent"]["suggestedSkills"],
+        "agentName":name,"agentDescription":selected["metadata"]["description"],"suggestedSkills":selected["agent"]["suggestedSkills"],
         "agentContent":agent,"adapter":adapter,
         "references":selected_refs,
         "requiredSkillNames":crate::agent_context::required_skill_names(&selected["metadata"])?,

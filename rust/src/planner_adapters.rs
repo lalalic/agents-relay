@@ -229,7 +229,7 @@ pub fn build_planner_execution_prompt(
         crate::declared_contract_loader::load(&metadata, repository_root, "plan", None, false)?;
     crate::agent_prompt_builder::build_relay_work_prompt(
         &json!({
-            "agentName":"planner","agentContent":content,
+            "agentName":"planner","agentDescription":metadata["description"],"agentContent":content,
             "suggestedSkills":suggested_skills,"adapter":adapter,
             "references":selected_refs,
             "requiredSkillNames":crate::agent_context::required_skill_names(&metadata)?,

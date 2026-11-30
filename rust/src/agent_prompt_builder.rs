@@ -8,9 +8,16 @@ use std::{fs, path::Path};
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PromptLayers {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_identity: Option<PromptAgent>,
     pub system: String,
     pub user: String,
     pub references: Vec<Value>,
+}
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PromptAgent {
+    pub name: String,
+    pub description: String,
 }
 impl PromptLayers {
     pub fn new(system: String, user: String, references: Vec<Value>) -> Result<Self, String> {
@@ -31,10 +38,18 @@ impl PromptLayers {
             return Err("References require absolute paths and explicit kind".into());
         }
         Ok(Self {
+            agent_identity: None,
             system,
             user,
             references,
         })
+    }
+    pub fn with_agent(mut self, name: &str, description: &str) -> Self {
+        self.agent_identity = Some(PromptAgent {
+            name: name.to_owned(),
+            description: description.to_owned(),
+        });
+        self
     }
     /// Diagnostic identity of *canonical prompt data*; never validates files or
     /// blocks content changes. This fingerprint is only for report comparison.
@@ -46,7 +61,8 @@ impl PromptLayers {
             "schema":"relay.prompt-layers.v1",
             "system":self.system,
             "user":self.user,
-            "references":self.references
+            "references":self.references,
+            "agentIdentity":self.agent_identity
         });
         format!(
             "{:x}",
@@ -427,5 +443,6 @@ pub fn build_relay_work_prompt(
         effective_system.push_str("\n\n");
         effective_system.push_str(&directive);
     }
-    PromptLayers::new(effective_system, user.join("\n"), selected)
+    Ok(PromptLayers::new(effective_system, user.join("\n"), selected)?
+        .with_agent(string_field(input, "agentName"), string_field(input, "agentDescription")))
 }

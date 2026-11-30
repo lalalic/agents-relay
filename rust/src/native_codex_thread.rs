@@ -86,7 +86,7 @@ pub fn apply_profile_prompt(
     layers: &crate::agent_prompt_builder::PromptLayers,
 ) -> Result<(), String> {
     if field(route, "profile") == "neo" {
-        crate::neo_profile_builder::apply(argv, layers)
+        crate::neo_profile_builder::apply(argv, field(route, "provider"), layers)
     } else {
         crate::codex_context_builder::apply_prompt_layers(argv, layers)
     }
