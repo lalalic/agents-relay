@@ -18,3 +18,13 @@ Implementation: `rust/src/relay_create.rs`, `job_actions.rs`, `planner.rs`, `pla
 A targeted revision may advance the Job source HEAD before its execution-fenced Git delivery receipt is committed. The Review Graph defers stale invalidation for an exact, correlated current-round revision-owned tip until Task delivery/settlement; unrelated head changes still invalidate the review and stale children. No old verdict authorizes merge of a changed head.
 
 A targeted changes-required round stays in recovery until its revision delivery settles; only a different verified source head permits the next Final Review. Failure or cancellation alone never authorizes another review of the same head.
+
+### Job execution timestamps
+
+The authoritative Graph transition from DRAFT to ACTIVE records
+`executionStartedAt`; ACTIVE to COMPLETED or CANCELLED records
+`executionEndedAt`. These fields persist in the same Job snapshot as the
+state transition. Elapsed wall-clock includes pauses, planning, review and
+merge; reconcile self-loops do not reset the timestamps. Historical Jobs
+without a start and Jobs cancelled before activation have no known elapsed
+execution. Never reconstruct it from creation, update or Task timestamps.

@@ -216,3 +216,30 @@ fn escalation_invokes_executor_before_exactly_one_result_branch() {
         assert_eq!(invoked.borrow().as_slice(), &["invoke", callback]);
     }
 }
+
+#[test]
+fn job_execution_endpoints_are_transition_owned_and_stable() {
+    use agents_relay_rust2::workflow::lifecycle::dispatch_job_lifecycle_sync;
+    let dir = workflow();
+    let mut job = json!({"id":"j","state":"DRAFT","updatedAt":"2026-11-16T05:00:00.000Z"});
+    let started = STAMP;
+    let ended = "2026-11-17T07:00:00.000Z";
+    assert!(job["executionStartedAt"].is_null());
+    dispatch_job_lifecycle_sync(&dir,&mut job,"activate",&json!({}),started).unwrap();
+    assert_eq!(job["executionStartedAt"],started);
+    assert!(job["executionEndedAt"].is_null());
+    dispatch_job_lifecycle_sync(&dir,&mut job,"reconcile",&json!({}),ended).unwrap();
+    assert_eq!(job["executionStartedAt"],started);
+    assert!(job["executionEndedAt"].is_null());
+    dispatch_job_lifecycle_sync(&dir,&mut job,"cancel",&json!({}),ended).unwrap();
+    assert_eq!(job["state"],"CANCELLED");
+    assert_eq!(job["executionStartedAt"],started);
+    assert_eq!(job["executionEndedAt"],ended);
+    let mut legacy = json!({"id":"old","state":"ACTIVE"});
+    dispatch_job_lifecycle_sync(&dir,&mut legacy,"cancel",&json!({}),ended).unwrap();
+    assert!(legacy["executionStartedAt"].is_null());
+    let mut draft = json!({"id":"unused","state":"DRAFT"});
+    dispatch_job_lifecycle_sync(&dir,&mut draft,"cancel",&json!({}),ended).unwrap();
+    assert!(draft["executionStartedAt"].is_null());
+    assert!(draft["executionEndedAt"].is_null());
+}

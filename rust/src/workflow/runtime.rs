@@ -217,7 +217,20 @@ pub fn apply_task_graph_target(
     set(task, "updatedAt", json!(updated));
     Ok(())
 }
+// Capture actual Graph transition endpoints, not mutable Job metadata or
+// summed Task time. Reconcile self-loops and historical repairs never
+// manufacture a start; draft cancellation has no elapsed execution.
+fn record_job_execution_transition(job: &mut Value, target: &str, timestamp: &str) {
+    let source = text(job, "state");
+    if source == "DRAFT" && target == "ACTIVE" {
+        set(job, "executionStartedAt", json!(timestamp));
+        erase(job, "executionEndedAt");
+    } else if source == "ACTIVE" && matches!(target, "COMPLETED" | "CANCELLED") {
+        set(job, "executionEndedAt", json!(timestamp));
+    }
+}
 pub fn apply_job_graph_target(job: &mut Value, target: &str, timestamp: &str) {
+    record_job_execution_transition(job, target, timestamp);
     let updated = next_timestamp(&job["updatedAt"], timestamp);
     set(job, "state", json!(target));
     set(job, "updatedAt", json!(updated));
@@ -257,6 +270,8 @@ pub fn apply_job_workflow_decision(
             text(job, "id")
         ));
     }
+    let target = decision["target"].as_str().ok_or("Graph Job target missing")?;
+    record_job_execution_transition(job, target, timestamp);
     set(job, "state", decision["target"].clone());
     set(job, "updatedAt", json!(timestamp));
     Ok(())

@@ -1061,3 +1061,32 @@ fn background_publication_retries_same_durable_event_after_missing_pong(){
     let started=Instant::now();while state()!="published"{assert!(started.elapsed()<Duration::from_secs(2));thread::sleep(Duration::from_millis(10));}
     server.join().unwrap();drop(host);drop(store);fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn job_execution_timestamps_survive_sqlite_readback(){
+    use agents_relay_rust2::workflow::lifecycle::dispatch_job_lifecycle_sync;
+    let (root,config)=fixture();
+    let db=root.join("relay.sqlite");
+    let store=SQLiteRelayStore::open(&db,Some("17")).unwrap();
+    let initial=job();
+    store.save_job(&initial).unwrap();
+    let start="2026-11-18T01:00:00.000Z";
+    let end="2026-11-18T02:00:00.000Z";
+    store.mutate_job("17",|mut current|{
+        dispatch_job_lifecycle_sync(&config.graph_directory,&mut current,"activate",&json!({}),start)?;
+        Ok(current)
+    }).unwrap();
+    assert_eq!(store.load_job("17").unwrap().unwrap()["executionStartedAt"],start);
+    store.mutate_job("17",|mut current|{
+        dispatch_job_lifecycle_sync(&config.graph_directory,&mut current,"cancel",&json!({}),end)?;
+        Ok(current)
+    }).unwrap();
+    store.close().unwrap();
+    let store=SQLiteRelayStore::open(&db,Some("17")).unwrap();
+    let saved=store.load_job("17").unwrap().unwrap();
+    assert_eq!(saved["state"],"CANCELLED");
+    assert_eq!(saved["executionStartedAt"],start);
+    assert_eq!(saved["executionEndedAt"],end);
+    store.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
