@@ -164,16 +164,7 @@ where
     let environment = json!(std::env::vars().collect::<std::collections::HashMap<_,_>>());
     let event_runtime = crate::events_bus_runtime::resolve_events_bus_runtime(&environment)?;
     let reviewers = crate::task_reviewers::effective(task, &selected["metadata"])?;
-    let task_instructions = if task.get("dagNode").is_some_and(Value::is_object) {
-        serde_json::from_str::<Value>(text(task,"input")).ok()
-            .filter(|value|value.get("projectRerun").is_some_and(Value::is_object))
-            .map(|value|format!(
-                "Project Run DAG revision. Explicit user instruction: {}\nCurrent Run directory: {}\nCurrent predecessor outputs: {}\nWrite the structured result to: {}\nUse the persisted revision input from Relay as the execution source of truth.",
-                value.get("instructionInput").and_then(Value::as_str).unwrap_or(""),
-                value.get("runPath").and_then(Value::as_str).unwrap_or(""),
-                value.get("predecessorOutputs").unwrap_or(&Value::Null),
-                value.get("outputPath").and_then(Value::as_str).unwrap_or("")))
-    } else { None };
+    let assignment = continuation_assignment(task);
     let mut runtime_policy = policy.system;
     if !reviewers.is_empty() {
         runtime_policy.push_str(&format!(
@@ -194,7 +185,7 @@ where
         "trustedRuntimePolicy":runtime_policy,
         "startupContracts":policy.provenance,
         "taskTitle":task["title"],
-        "taskInstructions":task_instructions,
+        "taskInstructions":assignment,
         "dagNode":task.get("dagNode"),"gitDeliveryRequired":task["gitDeliveryRequired"],
         "repository":job["repository"],
         "interactiveReviewEnabled":crate::interactive_review_policy::enabled(job,task),
@@ -204,11 +195,35 @@ where
     if let Some(reference) = revision_reference {
         layers.references.push(reference);
     }
-    if let Some(instructions)=recovery_assignment(task){
-        layers.user=format!("{instructions}\n\n{}",layers.user);
-    }
     Ok(layers)
 }
+/// Derive the current assignment from Relay's durable execution and revision
+/// facts. Project-specific work belongs in Task input, not this builder.
+pub fn continuation_assignment(task:&Value)->Option<String>{
+    if let Some(recovery)=recovery_assignment(task){return Some(recovery);}
+    let revision=&task["revision"];
+    let kind=text(revision,"kind");
+    let directive=match kind{
+        "rerun"=>"# Rerun assignment\nRevisit your previous work using the current inputs and the new instructions. Inspect the existing result; update it as required and validate the outcome.",
+        "targeted"|"revalidate"=>"# Revision assignment\nReview the current feedback, dependency results and relevant Git changes. Revise your previous work as required, preserve unaffected work and validate the outcome.",
+        _=>return None,
+    };
+    let mut assignment=directive.to_owned();
+    if let Some(id)=revision["originalTaskId"].as_str(){
+        assignment.push_str(&format!("\nOriginal Task: {id}"));
+    }
+    // Structured input may supply the new instruction independently of its
+    // historical context. The entire durable input remains available via CLI.
+    if let Ok(input)=serde_json::from_str::<Value>(text(task,"input")){
+        if let Some(new_input)=input["instructionInput"].as_str().filter(|s|!s.trim().is_empty()){
+            assignment.push_str("\nNew instructions:\n");
+            assignment.push_str(new_input);
+        }
+    }
+    assignment.push_str("\nRetrieve the authoritative current Task context and output contract. Use only the current execution binding; do not repeat unrelated work or previously completed external actions.");
+    Some(assignment)
+}
+
 /// Render only the recovery attached to this execution, never stale queued
 /// input or the original conversation. The current binding/bootstrap remains
 /// mandatory and retrieves the unchanged original Task input from Relay.
@@ -217,16 +232,31 @@ pub fn recovery_assignment(task:&Value)->Option<String>{
     let entry=task["executionHistory"].as_array()?.last()?;
     if entry["id"].as_str()!=Some(execution){return None;}
     let recovery=entry.get("recovery")?.as_object()?;
-    let mut assignment=String::from("# Recovery assignment: continue existing Task\nDo not restart. Read authoritative Task context and prior execution events; verify existing artifacts and uncertain side effects, preserve completed work, and finish only remaining work. Use the current execution binding and satisfy all mandatory verification and completion gates. The original Task input and output contract remain authoritative, including on a fresh thread.");
+    let resumed=recovery.get("source").and_then(Value::as_str)==Some("resume");
+    let mut assignment=String::from(if resumed {
+        "# Resume assignment\nContinue from where you stopped. Do not repeat completed work."
+    } else {
+        "# Retry assignment\nInvestigate the previous failure, resolve it, and complete the remaining work."
+    });
+    assignment.push_str("\nRead the authoritative current Task context and prior execution evidence. Verify existing results and uncertain side effects; satisfy the current output and completion contracts.");
     // JSON framing keeps historical failure evidence and operator/agent input
     // distinct from the trusted System contract.
     assignment.push_str("\nRecovery context (previous execution evidence): ");
     assignment.push_str(&json!({"source":recovery.get("source"),"previousAttempt":recovery.get("previousAttempt"),
         "previousExecutionId":recovery.get("previousExecutionId"),"failureReason":recovery.get("failureReason"),
         "recoveryTaskId":recovery.get("recoveryTaskId"),"diagnosis":recovery.get("diagnosis")}).to_string());
-    if let Some(input)=recovery.get("input").and_then(Value::as_str){
+    let recovery_input=recovery.get("input").and_then(Value::as_str).filter(|s|!s.trim().is_empty());
+    if let Some(input)=recovery_input{
         assignment.push_str("\nContinuation instructions from authorized recovery requester (subject to existing contracts):\n");
         assignment.push_str(input);
+    }
+    if let Ok(input)=serde_json::from_str::<Value>(text(task,"input")){
+        if task["revision"].is_object(){
+            if let Some(new_input)=input["instructionInput"].as_str().filter(|s|!s.trim().is_empty() && recovery_input.is_none_or(|r|r.trim()!=s.trim())){
+                assignment.push_str("\nCurrent revision instructions:\n");
+                assignment.push_str(new_input);
+            }
+        }
     }
     Some(assignment)
 }
@@ -245,6 +275,17 @@ mod tests {
         assert!(!p.contains("stale")&&!p.contains("original assignment"));
         t["executionId"]=json!("unrelated");
         assert!(recovery_assignment(&t).is_none());
+    }
+    #[test]
+    fn revision_retry_deduplicates_identical_instruction_and_retains_distinct_input(){
+        let mut t=json!({"executionId":"new","revision":{"kind":"rerun"},
+            "input":json!({"instructionInput":"NEW_REQUEST"}).to_string(),
+            "executionHistory":[{"id":"new","recovery":{"source":"operator","input":" NEW_REQUEST "}}]});
+        assert_eq!(recovery_assignment(&t).unwrap().matches("NEW_REQUEST").count(),1);
+        t["executionHistory"][0]["recovery"]["input"]=json!("RETRY_REQUEST");
+        let p=recovery_assignment(&t).unwrap();
+        assert_eq!(p.matches("NEW_REQUEST").count(),1);
+        assert_eq!(p.matches("RETRY_REQUEST").count(),1);
     }
     #[test]
     fn rejects_missing_execution_binding_before_resolution() {

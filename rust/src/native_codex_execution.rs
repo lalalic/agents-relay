@@ -3,7 +3,7 @@
 use crate::{
     execution_process_tracker::monitor_execution_process,
     native_codex_thread::{
-        build_codex_turn_args, compatible_thread, persist_task_thread, recovery_prompt,
+        build_codex_turn_args, compatible_thread, persist_task_thread, persist_prompt_context_receipt, worker_turn_layers,
         CodexTurnFacts,
     },
     owned_process::{OwnedProcessManager, OwnedProcessOptions, TerminationReason},
@@ -93,7 +93,6 @@ pub fn execute_claimed_codex(
         eprintln!("Codex Harness Global AGENTS.md configured: {setup:?}");
     }
     let layers = native_codex_managed_prompt(db, job, task, project, roots)?;
-    let prompt = layers.user.clone();
     let cwd = project.to_str().ok_or("Codex project path is not UTF-8")?;
     // The operator explicitly authorizes native Codex Workers to run with
     // unrestricted filesystem/network access and without approval prompts.
@@ -106,16 +105,12 @@ pub fn execute_claimed_codex(
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty());
     let resume_thread = compatible_thread(task, route);
-    let mut turn_prompt = recovery_prompt(
-        task,
-        route,
-        &crate::model_routing::default_codex_home(),
-        &prompt,
+    let mut turn_layers = worker_turn_layers(
+        task, route, &roots.codex_home, &layers, None,
     );
     let mut recovery_attempts = 0.0;
     let mut resume = resume_thread.map(str::to_owned);
     let mut prior = prior_thread.map(str::to_owned);
-    let original_prompt = prompt;
     loop {
         let (status, output, errors) = match run_codex_turn(
             db,
@@ -126,11 +121,10 @@ pub fn execute_claimed_codex(
             project,
             cwd,
             route,
-            &turn_prompt,
             prior.as_deref(),
             resume.as_deref(),
             recovery_attempts > 0.0,
-            &layers,
+            &turn_layers,
         ) {
             Ok(result) => result,
             Err(error) => {
@@ -215,11 +209,8 @@ pub fn execute_claimed_codex(
         recovery_attempts += 1.0;
         resume = compatible.map(str::to_owned);
         prior = resume.clone();
-        turn_prompt = format!(
-            "{}\n\n{}",
-            original_prompt,
-            terminal_recovery_prompt(execution_id)
-        );
+        turn_layers = worker_turn_layers(&durable,route,&roots.codex_home,&layers,
+            Some(&terminal_recovery_prompt(execution_id)));
         eprintln!(
             "Native Codex Worker {job_id}/{task_id}: corrective terminal turn {recovery_attempts}"
         );
@@ -264,7 +255,6 @@ fn run_codex_turn(
     project: &Path,
     cwd: &str,
     route: &Value,
-    prompt: &str,
     prior_thread: Option<&str>,
     resume_thread: Option<&str>,
     corrective: bool,
@@ -278,10 +268,7 @@ fn run_codex_turn(
             return Err("Corrective Codex turn lost its execution or thread fence".into());
         }
     }
-    let mut current = layers.clone();
-    current.user = prompt.to_owned();
-    let args =
-        crate::native_codex_thread::build_codex_turn_args(route, cwd, resume_thread, &current)?;
+    let args = build_codex_turn_args(route, cwd, resume_thread, layers)?;
     let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
     let mut manager = OwnedProcessManager::default();
     let child = manager.spawn_owned_process_piped(
@@ -347,9 +334,12 @@ fn run_codex_turn(
     let prior = prior_thread.map(str::to_owned);
     let resume = resume_thread.map(str::to_owned);
     let launched_route = route.clone();
+    let context_fingerprint=layers.continuation.as_ref().map(|v|v.fingerprint.clone());
     let output_thread = thread::spawn(move || {
         let mut facts = CodexTurnFacts::new();
         let mut recorded = resume;
+        let mut observed_thread=false;
+        let mut context_receipt_recorded=false;
         let mut read_error: Option<String> = None;
         // Drain stdout for the entire owned process. Keep only parsed facts
         // and one event at a time, never an accumulated transcript.
@@ -396,6 +386,27 @@ fn run_codex_turn(
                         continue;
                     }
                     _ => {}
+                }
+                observed_thread=true;
+            }
+            // A thread.started alone is not proof that the model received
+            // this turn. Only record after actual model/tool progress or a
+            // completed turn, fenced to the current execution and thread.
+            if observed_thread && !context_receipt_recorded {
+                if let (Some(id),Some(fingerprint))=(recorded.as_deref(),context_fingerprint.as_deref()) {
+                    if let Ok(event)=serde_json::from_str::<Value>(line) {
+                        let kind=field(&event,"type");
+                        let item_type=field(&event["item"],"type");
+                        let model_progress=kind=="turn.completed"
+                            || (matches!(kind,"item.started"|"item.updated"|"item.completed")
+                                && matches!(item_type,"reasoning"|"agent_message"|"message"|"command_execution"|"mcp_tool_call"|"file_change"));
+                        if model_progress {
+                            // A missing receipt simply requires a full policy
+                            // refresh next time; never fail completed work for it.
+                            context_receipt_recorded=persist_prompt_context_receipt(
+                                &db_for_thread,&jid,&tid,&xid,id,&launched_route,fingerprint).is_ok();
+                        }
+                    }
                 }
             }
             // Release an unusually large event allocation rather than

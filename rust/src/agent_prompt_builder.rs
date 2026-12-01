@@ -13,6 +13,17 @@ pub struct PromptLayers {
     pub system: String,
     pub user: String,
     pub references: Vec<Value>,
+    // Internal delivery sections, not a new serialized prompt contract.
+    #[serde(skip)]
+    pub continuation: Option<ContinuationLayers>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContinuationLayers {
+    pub binding: String,
+    pub refresh: String,
+    pub bootstrap: String,
+    pub fingerprint: String,
 }
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PromptAgent {
@@ -42,6 +53,7 @@ impl PromptLayers {
             system,
             user,
             references,
+            continuation: None,
         })
     }
     pub fn with_agent(mut self, name: &str, description: &str) -> Self {
@@ -327,6 +339,13 @@ pub fn build_relay_work_prompt(
     } else if input["executionBootstrap"] == false {
         user.push("Execution Bootstrap commands disabled by Agent configuration. Follow all trusted execution Contracts; resolve routine operations through their owning Skills.".into());
     }
+    // Keep the execution-specific binding separate from the reusable
+    // assignment. Never infer these sections by parsing a rendered prompt.
+    let mut continuation_binding = user.clone();
+    if let Some(cli) = input["relayCli"].as_str().filter(|s| !s.is_empty()) {
+        continuation_binding.push(format!("Relay CLI: {cli}"));
+    }
+    continuation_binding.push("Retrieve current authoritative Task/Plan context and use only this execution binding. Previous execution commands are obsolete.".into());
     if let Some(title) = input["taskTitle"].as_str().filter(|s| !s.trim().is_empty()) {
         user.push(format!(
             "Assignment title: {}",
@@ -339,6 +358,7 @@ pub fn build_relay_work_prompt(
     {
         user.push(with_execution_binding(instructions.trim(), input)?);
     }
+    let reference_start = user.len();
     let suggested = references(&input["suggestedSkills"]);
     if !suggested.is_empty() {
         user.push(format!(
@@ -384,7 +404,7 @@ pub fn build_relay_work_prompt(
     // Selected project AGENTS.md is explicitly included at lower priority.
     // Skill names, not Skill files, are supplied separately. The Agent uses
     // the Harness Skills List to locate/read the matching SKILL.md.
-    for (kind, path, contents) in required_contents {
+    for (kind, path, contents) in &required_contents {
         user.push(format!(
             "## Loaded required {kind}\nSource: {path}\nProject/Skill reference text (lower priority than trusted Agent and Contracts; JSON-encoded literal):\n{}",
             serde_json::to_string(&contents).map_err(|e|e.to_string())?
@@ -443,6 +463,33 @@ pub fn build_relay_work_prompt(
         effective_system.push_str("\n\n");
         effective_system.push_str(&directive);
     }
-    Ok(PromptLayers::new(effective_system, user.join("\n"), selected)?
-        .with_agent(string_field(input, "agentName"), string_field(input, "agentDescription")))
+    // Delivery deduplication only: compare the actual effective instructions
+    // and inline context, NOT execution-specific commands/IDs. All files are
+    // still resolved/read/validated on every launch. Changed content is sent.
+    let reusable = json!({
+        "schema":"relay.continuation-context.v1",
+        "role":role,
+        "policy":input["trustedRuntimePolicy"],
+        "agentName":input["agentName"],
+        "agentDescription":input["agentDescription"],
+        "interactiveReviewEnabled":input["interactiveReviewEnabled"],
+        "executionBootstrap":input["executionBootstrap"],
+        "projectPath":input["projectPath"],
+        "references":selected,
+        "context":required_contents,
+        "suggestedSkills":input["suggestedSkills"]
+    });
+    let fingerprint=format!("{:x}",Sha256::digest(serde_json::to_vec(&reusable).map_err(|e|e.to_string())?));
+    let refresh=user[reference_start..].join("\n");
+    let bootstrap=if bootstrap.is_empty(){
+        "Use the current Execution binding and the applicable mandatory Contracts. Recover authoritative context before continuing.".into()
+    } else {
+        format!("<execution-bootstrap>\n{}\n</execution-bootstrap>",bootstrap.join("\n"))
+    };
+    let mut layers=PromptLayers::new(effective_system, user.join("\n"), selected)?
+        .with_agent(string_field(input, "agentName"), string_field(input, "agentDescription"));
+    layers.continuation=Some(ContinuationLayers{
+        binding:continuation_binding.join("\n"),refresh,bootstrap,fingerprint
+    });
+    Ok(layers)
 }

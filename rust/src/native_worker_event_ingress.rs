@@ -39,32 +39,6 @@ pub fn apply_verified_worker_event(
         return Err("Model Worker event is missing the exact issued execution source".into());
     }
     let store=SQLiteRelayStore::open_without_claim_reset(db_path,Some(job_id))?;
-    let prior=store.load_job(job_id)?.ok_or("Worker Job is missing from SQLite")?;
-    let current=prior.get("tasks").and_then(Value::as_array)
-        .into_iter().flatten().find(|task|field(task,"id")==task_id)
-        .ok_or("Worker Task is not registered")?;
-    if !matches!(field(current,"adapter"),"codex"|"chatgpt"|"z"){
-        return Err("Model Worker event cannot mutate another adapter".into());
-    }
-    // Model DAG workers must complete through the daemon-owned validated
-    // `task complete` action. Direct EventBus completion cannot return
-    // actionable validation errors or guarantee a pre-terminal repair loop.
-    if field(event,"type")=="task.completed"
-        &&current.get("dagNode").is_some_and(|v|!v.is_null()){
-        return Err("DAG_COMPLETION_REQUIRES_TASK_COMPLETE: use agents-relay task complete; repair validation errors in the same execution".into());
-    }
-    if field(current,"executionId")!=execution_id
-        ||(field(event,"type")=="task.started" && field(current,"state")!="QUEUED")
-        ||(field(event,"type")!="task.started" && field(current,"state")!="RUNNING"){
-        return Err("Model Worker generation lease is missing, stale or terminal".into());
-    }
-    let mut runtime=ReconcilerRuntime::new("native-worker-event-ingress");
-    let applied=runtime.apply_event(graph,&prior,event,None)?;
-    if !applied.applied{
-        return Err(format!("Model Worker Graph denied {}: {}",
-            field(event,"type"),applied.reason));
-    }
-    let candidate=applied.job;
     // The event_id (rather than its type) is unique: progress messages from
     // the same execution may have many genuine, independently fenced events.
     // The authoritative Worker already published this event to Events Bus.
@@ -75,10 +49,35 @@ pub fn apply_verified_worker_event(
         "event":event,
         "alreadyPublished":true,
     });
-    store.commit_workflow_mutation_and_events(job_id,move |current|{
-        if current!=prior{
-            return Err("Concurrent SQLite execution generation changed".into());
+    // Validate the generation and apply the Graph against the snapshot read
+    // inside BEGIN IMMEDIATE. Concurrent same-generation metadata writes
+    // (e.g. Codex thread/prompt-context receipts) must not discard real events.
+    // Stale executions still fail the exact lease and state guards below.
+    store.commit_workflow_mutation_and_events(job_id,move |job|{
+        let current=job.get("tasks").and_then(Value::as_array)
+            .into_iter().flatten().find(|task|field(task,"id")==task_id)
+            .ok_or("Worker Task is not registered")?;
+        if !matches!(field(current,"adapter"),"codex"|"chatgpt"|"z"){
+            return Err("Model Worker event cannot mutate another adapter".into());
         }
-        Ok(candidate)
+        // Model DAG workers must complete through the daemon-owned validated
+        // `task complete` action. Direct EventBus completion cannot return
+        // actionable validation errors or guarantee a pre-terminal repair loop.
+        if field(event,"type")=="task.completed"
+            &&current.get("dagNode").is_some_and(|v|!v.is_null()){
+            return Err("DAG_COMPLETION_REQUIRES_TASK_COMPLETE: use agents-relay task complete; repair validation errors in the same execution".into());
+        }
+        if field(current,"executionId")!=execution_id
+            ||(field(event,"type")=="task.started" && field(current,"state")!="QUEUED")
+            ||(field(event,"type")!="task.started" && field(current,"state")!="RUNNING"){
+            return Err("Model Worker generation lease is missing, stale or terminal".into());
+        }
+        let mut runtime=ReconcilerRuntime::new("native-worker-event-ingress");
+        let applied=runtime.apply_event(graph,&job,event,None)?;
+        if !applied.applied{
+            return Err(format!("Model Worker Graph denied {}: {}",
+                field(event,"type"),applied.reason));
+        }
+        Ok(applied.job)
     },&[durable])
 }

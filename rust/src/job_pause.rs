@@ -75,6 +75,15 @@ pub fn resume_job(current: &Value) -> Result<Value, String> {
             let attempt = task.get("attempt").and_then(Value::as_i64).unwrap_or(0);
             let max_attempts = task.get("maxAttempts").and_then(Value::as_i64).unwrap_or(0);
             if attempt >= max_attempts { task["maxAttempts"] = json!(attempt + 1); }
+            // Record the operation on the next fenced execution, not in the
+            // original immutable Task input. Do not erase an explicit pending
+            // recovery instruction staged by an authorized requester.
+            if task.get("pendingRecovery").is_none_or(Value::is_null) {
+                task["pendingRecovery"]=json!({"source":"resume","requestedAt":now,
+                    "previousAttempt":task["pausedExecution"]["attempt"],
+                    "previousExecutionId":task["pausedExecution"]["id"],
+                    "failureReason":"Execution paused by operator"});
+            }
             if let Some(map) = task.as_object_mut() { map.remove("pausedExecution"); }
             task["updatedAt"] = json!(now);
         }

@@ -191,9 +191,9 @@ pub fn worker_managed_prompt(
         None,
     )?;
     if task["gitDeliveryRequired"] == true && job["projectRoot"].as_str() != Some(cwd) {
-        layers.user.push_str(&format!(
-            "\n\nExecution checkout (required): {cwd}. Edit, test and commit only in this checkout. Job.projectRoot identifies the primary repository, not the working checkout. Never commit directly to main.\n"
-        ));
+        let checkout = format!("\n\nExecution checkout (required): {cwd}. Edit, test and commit only in this checkout. Job.projectRoot identifies the primary repository, not the working checkout. Never commit directly to main.\n");
+        layers.user.push_str(&checkout);
+        if let Some(parts)=&mut layers.continuation{parts.binding.push_str(&checkout);}
     }
     if !layers.user.contains(&format!(
         "job/{job_id}/task/{task_id}/execution/{execution_id}"

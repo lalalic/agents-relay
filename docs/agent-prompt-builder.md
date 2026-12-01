@@ -114,11 +114,26 @@ Agent metadata in the generic `x-neo-enforcement-context` HTTP header (UTF-8
 hex). The Gateway places it in the existing bounded visible enforcement block,
 even when the full prompt becomes an attachment. No Relay semantics enter the
 Gateway; other profiles do not send this header.
-Fresh, resumed and corrective Worker/Planner turns use the same profile
-boundary. Resume resends the current canonical execution snapshot (not chat
-history) because previous threads may lack the role and execution bindings
-change. This is ordinary user-message authority, not privileged ChatGPT
-System/Developer delivery. Other profiles retain native Codex layers.
+Fresh Worker and incompatible-thread recovery use the complete canonical
+bundle. All compatible Codex Worker continuations share one project-independent
+assignment builder: rerun revisits prior work using current inputs; revise
+addresses feedback/dependency changes; retry resolves failure and completes
+remaining work; resume continues interrupted work. Corrective terminal turns
+retain their existing narrow instruction. The current execution binding and
+new authorized input replace the first assignment. No project or role-specific
+workflow is embedded in this builder. For native profiles, trusted Developer
+instructions remain current and complete. For Neo, a thread/route-fenced
+delivery receipt permits omission of unchanged reusable instructions; current
+execution bootstrap commands always travel. If that receipt is absent or
+the resolved Agent/Contracts/context changed, refresh the current role,
+Contracts and reference context, still using the recovery assignment.
+The delivery identity excludes assignment title and per-operation user input.
+Revision Tasks inherit verified thread/route delivery receipts.
+The digest is only a delivery deduplication identity, never file acceptance
+or a reason to skip current file resolution. Model/tool progress on the
+owned thread is required to record the receipt; thread creation alone is
+insufficient. Planner keeps its existing full context delivery. Neo ordinary
+user-message authority is not privileged ChatGPT System/Developer delivery.
 
 **XChat / WebChat:** The Neo XChat Bootstrap provides Global rules,
 Harness instructions and a discoverable Skills List. Relay and XChat
