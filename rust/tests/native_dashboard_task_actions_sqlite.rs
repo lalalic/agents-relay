@@ -1235,3 +1235,68 @@ fn background_history_wait_never_blocks_scheduler_and_retains_execution_fence(){
     let rows:i64=store.db.query_row("SELECT count(*) FROM workflow_event_outbox WHERE event_key LIKE 'model-event/15/7/%'",[],|r|r.get(0)).unwrap();
     assert_eq!(rows,2);drop(host);
 }
+
+fn with_recovery_gate(f:&Fixture)->Value{
+ let mut job=f.job();
+ job["tasks"][0]["resolution"]=json!({"path":"escalation_gate","owner":"troubleshooter",
+   "state":"waiting","targetTaskId":"7","recoveryExecutionId":"recover-1","rootCause":"blocked"});
+ job["tasks"].as_array_mut().unwrap().push(json!({"id":"8","jobId":"15","kind":"work",
+   "agentName":"troubleshooter","state":"BLOCKED","attempt":1,"maxAttempts":1,
+   "parentTaskId":"7","recoveryForAttempt":2,"executionId":null,"dependencies":[],
+   "escalation":{"status":"pending","originalTaskId":"7","recoveryExecutionId":"recover-1"}}));
+ job
+}
+
+#[test]
+fn manual_retry_retires_previous_episode_even_when_recovery_already_cancelled(){
+ let f=Fixture::new();let mut job=with_recovery_gate(&f);
+ job["tasks"][1]["state"]=json!("CANCELLED");
+ let store=SQLiteRelayStore::open_without_claim_reset(
+   &relay_unified_store_path(&f.config.store_directory),Some("15")).unwrap();
+ store.save_job(&job).unwrap();
+ let mut host=IsolatedSQLiteWriteHost::new(f.config.clone());
+ let next=DaemonServices::task_command(&mut host,&json!({"jobId":"15","taskId":"7","action":"retry"})).unwrap();
+ assert_eq!(next["tasks"][0]["state"],"QUEUED");
+ assert!(next["tasks"][0].get("resolution").is_none());
+ assert_eq!(next["tasks"][0]["resolutionHistory"][0]["resolution"],job["tasks"][0]["resolution"]);
+ assert_eq!(next["tasks"][1]["state"],"CANCELLED");
+ assert_eq!(next,f.job());
+ drop(host);
+ let mut failed=f.job();failed["tasks"][0]["state"]=json!("FAILED");
+ store.save_job(&failed).unwrap();
+ assert_eq!(agents_relay_rust2::runtime_status::derive_job_runtime_status(&f.job(),""),"FAILED");
+}
+
+#[test]
+fn cancellation_retires_only_the_exact_troubleshooter_gate(){
+ use agents_relay_rust2::task_actions::dispatch_task_action_snapshot;
+ let f=Fixture::new();let job=with_recovery_gate(&f);
+ let request=json!({"id":"task.cancel","taskId":"8"});
+ let (next,_)=dispatch_task_action_snapshot(&graph(),&job,&request,None).unwrap();
+ assert_eq!(next["tasks"][1]["state"],"CANCELLED");
+ assert_eq!(next["tasks"][0]["state"],"FAILED");
+ assert!(next["tasks"][0].get("resolution").is_none());
+ assert_eq!(next["tasks"][0]["resolutionHistory"][0]["resolution"],job["tasks"][0]["resolution"]);
+ for (key,value) in [("recoveryExecutionId",json!("different")),("path",json!("blocker_job_dependency")),
+   ("owner",json!("planner"))]{
+   let mut unrelated=job.clone();unrelated["tasks"][0]["resolution"][key]=value;
+   let (next,_)=dispatch_task_action_snapshot(&graph(),&unrelated,&request,None).unwrap();
+   assert_eq!(next["tasks"][0]["resolution"],unrelated["tasks"][0]["resolution"]);
+   assert!(next["tasks"][0].get("resolutionHistory").is_none());
+ }
+ let mut stale=job.clone();stale["tasks"][1]["recoveryForAttempt"]=json!(1);
+ let (next,_)=dispatch_task_action_snapshot(&graph(),&stale,&request,None).unwrap();
+ assert_eq!(next["tasks"][0]["resolution"],stale["tasks"][0]["resolution"]);
+}
+#[test]
+fn manual_retry_cancels_blocked_troubleshooter_and_preserves_independent_dependency(){
+ use agents_relay_rust2::task_actions::dispatch_task_action_snapshot;
+ let f=Fixture::new();let job=with_recovery_gate(&f);
+ let request=json!({"id":"task.retry","taskId":"7"});
+ let (next,_)=dispatch_task_action_snapshot(&graph(),&job,&request,None).unwrap();
+ assert!(next["tasks"][0].get("resolution").is_none());
+ assert_eq!(next["tasks"][1]["state"],"CANCELLED");
+ let mut dependent=job.clone();dependent["tasks"][0]["resolution"]["path"]=json!("same_job_dependency");
+ let (next,_)=dispatch_task_action_snapshot(&graph(),&dependent,&request,None).unwrap();
+ assert_eq!(next["tasks"][0]["resolution"],dependent["tasks"][0]["resolution"]);
+}

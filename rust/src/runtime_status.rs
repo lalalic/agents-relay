@@ -66,11 +66,14 @@ pub fn is_superseded(task: &Value, by_id: &HashMap<String, Value>) -> bool {
 
 /// Project Run identity is the durable root Coordinator, not an arbitrary
 /// child Agent Graph or an optional Planner record.
-pub fn coordinator_task(job: &Value) -> Option<&Value> {
-    task_rows(job).into_iter().find(|task|
-        text(task, "title") == "Coordinator"
+fn is_coordinator(task: &Value) -> bool {
+    text(task, "title") == "Coordinator"
         && task.get("parentTaskId").is_none_or(Value::is_null)
-        && truthy(task.get("agentGraph")))
+        && truthy(task.get("agentGraph"))
+}
+
+pub fn coordinator_task(job: &Value) -> Option<&Value> {
+    task_rows(job).into_iter().find(|task| is_coordinator(task))
 }
 
 pub fn implementation_tasks(job: &Value) -> Vec<Value> {
@@ -113,8 +116,8 @@ pub fn derive_job_runtime_status(job: &Value, _pr_state: &str) -> &'static str {
         .iter()
         .any(|task| text(task, "state") == "AWAITING_DECISION");
     let leased = tasks.iter().any(|task| {
-        text(task, "state") == "RUNNING"
-            && task.get("executionId") != Some(&Value::Null)
+        !is_coordinator(task) && text(task, "state") == "RUNNING"
+            && truthy(task.get("executionId"))
     });
     if waiting && !leased {
         return "WAITING";
@@ -126,23 +129,23 @@ pub fn derive_job_runtime_status(job: &Value, _pr_state: &str) -> &'static str {
     let planner_failed = coordinator_task(job).is_none() && plan.is_some_and(|plan| text(plan, "status") == "FAILED")
         && !tasks
             .iter()
-            .any(|task| matches!(text(task, "state"), "QUEUED" | "RUNNING"));
+            .any(|task| !is_coordinator(task) && matches!(text(task, "state"), "QUEUED" | "RUNNING"));
     let planner_running = plan.is_some_and(|plan| text(plan, "status") == "PLANNING");
     let implementation = implementation_tasks(job);
     if implementation
         .iter()
-        .any(|task| text(task, "state") == "RUNNING")
+        .any(|task| !is_coordinator(task) && text(task, "state") == "RUNNING")
     {
         return "RUNNING";
     }
     if implementation
         .iter()
-        .any(|task| text(task, "state") == "QUEUED")
+        .any(|task| !is_coordinator(task) && text(task, "state") == "QUEUED")
     {
         return "QUEUED";
     }
     let review_running = tasks.iter().any(|task| {
-        is_final_review_agent(task.get("agentName").and_then(Value::as_str))
+        !is_coordinator(task) && is_final_review_agent(task.get("agentName").and_then(Value::as_str))
             && text(task, "state") == "RUNNING"
     });
     if job.pointer("/review/outcome").and_then(Value::as_str) == Some("approved") {
@@ -151,10 +154,10 @@ pub fn derive_job_runtime_status(job: &Value, _pr_state: &str) -> &'static str {
     if review_running {
         return "REVIEWING";
     }
-    if tasks.iter().any(|task| text(task, "state") == "RUNNING") {
+    if tasks.iter().any(|task| !is_coordinator(task) && text(task, "state") == "RUNNING") {
         return "RUNNING";
     }
-    if tasks.iter().any(|task| text(task, "state") == "QUEUED") {
+    if tasks.iter().any(|task| !is_coordinator(task) && text(task, "state") == "QUEUED") {
         return "QUEUED";
     }
     if tasks.iter().any(|task| text(task, "state") == "BLOCKED") {

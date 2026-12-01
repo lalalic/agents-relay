@@ -242,6 +242,57 @@ pub fn classify_failed_task_snapshot(
 
 /// Source-compatible Task Action dispatch on a candidate Job snapshot.
 /// The daemon owns the SQLite mutateJob transaction and resulting wake.
+/// Retire only recovery-episode ownership, not an independent dependency
+/// resolution. Archive the exact original record rather than marking it
+/// resolved (which would falsely assert the prerequisite was satisfied).
+fn retire_episode_resolution(task:&mut Value,reason:&str,now:&str){
+    let resolution=&task["resolution"];
+    if resolution["owner"]!="troubleshooter"
+        || !matches!(field(resolution,"path"),"escalation_gate"|"exact_original_retry"){
+        return;
+    }
+    let previous=resolution.clone();
+    let mut history=task["resolutionHistory"].as_array().cloned().unwrap_or_default();
+    history.push(json!({"resolution":previous,"retiredAt":now,"reason":reason,
+        "attempt":task["attempt"]}));
+    if history.len()>8{history.drain(..history.len()-8);}
+    task["resolutionHistory"]=json!(history);
+    task.as_object_mut().expect("Task object").remove("resolution");
+    task["updatedAt"]=json!(now);
+}
+
+/// Cancelling a Troubleshooter can retire its own pending escalation only.
+/// Parent identity and attempt must match; never erase another recovery's
+/// gate or dependency ownership. Legacy gates without an execution ID need
+/// the matching pending escalation record on this exact parent.
+fn retire_cancelled_recovery_gate(job:&mut Value,recovery:&Value,now:&str){
+    if field(recovery,"agentName")!="troubleshooter"{return;}
+    let parent=field(recovery,"parentTaskId");
+    if parent.is_empty(){return;}
+    let Some(task)=find_task_mut(job,parent)else{return;};
+    let resolution=&task["resolution"];
+    if field(resolution,"owner")!="troubleshooter"
+        || field(resolution,"path")!="escalation_gate"
+        || field(resolution,"state")!="waiting"
+        || field(resolution,"targetTaskId")!=parent
+        || recovery.get("recoveryForAttempt").is_none_or(Value::is_null)
+        || recovery["recoveryForAttempt"]!=task["attempt"]{
+        return;
+    }
+    let escalation=&recovery["escalation"];
+    let execution=field(resolution,"recoveryExecutionId");
+    let owns=if !execution.is_empty(){
+        field(escalation,"recoveryExecutionId")==execution
+            || field(recovery,"executionId")==execution
+            || recovery["executionHistory"].as_array().and_then(|h|h.last())
+                .is_some_and(|entry|field(entry,"id")==execution)
+    }else{
+        field(escalation,"status")=="pending"
+            && field(escalation,"originalTaskId")==parent
+    };
+    if owns{retire_episode_resolution(task,"Troubleshooter cancelled",now);}
+}
+
 /// Exactly the same Graph and related-task selection are used for every mode.
 pub fn dispatch_task_action_snapshot(
     directory:&Path,job:&Value,request:&Value,now:Option<&str>,
@@ -258,6 +309,7 @@ pub fn dispatch_task_action_snapshot(
         TASK_RETRY_ACTION=>{
             let task=find_task_mut(&mut updated,task_id).expect("task from original");
             apply_task_retry_action(directory,task,true,&current)?;
+            retire_episode_resolution(task,"Superseded by manual retry",&current);
             // An explicit operator retry starts a fresh routing cycle.
             // Automatic recovery still honors its current route exclusions.
             if let Some(map)=task.as_object_mut(){
@@ -321,6 +373,7 @@ pub fn dispatch_task_action_snapshot(
         TASK_CANCEL_ACTION=>{
             let task=find_task_mut(&mut updated,task_id).expect("task from original");
             apply_task_cancel_action(directory,task,"Cancelled by user",&current)?;
+            retire_cancelled_recovery_gate(&mut updated,original,&current);
         },
         TASK_RELEASE_ACTION=>{
             let task=find_task_mut(&mut updated,task_id).expect("task from original");

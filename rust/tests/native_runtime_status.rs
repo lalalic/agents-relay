@@ -69,3 +69,29 @@ fn latest_planning_is_computed_without_changing_precedence_or_history_rules() {
     job["tasks"] = json!([{"id":"running","kind":"work","agentName":"worker","state":"RUNNING"}]);
     assert_eq!(derive_job_runtime_status(&job, "OPEN"), "RUNNING");
 }
+
+#[test]
+fn logical_dag_coordinator_does_not_mask_child_runtime_status(){
+    let mut job=json!({"state":"ACTIVE","reviewEnabled":false,"tasks":[
+        {"id":"1","title":"Coordinator","agentGraph":"vlog","state":"RUNNING","executionId":null},
+        {"id":"2","parentTaskId":"1","agentName":"editor","state":"FAILED","executionId":null},
+        {"id":"3","parentTaskId":"2","agentName":"troubleshooter","state":"CANCELLED"}]});
+    assert_eq!(derive_job_runtime_status(&job,""),"FAILED");
+    job["tasks"][2]["state"]=json!("BLOCKED");
+    assert_eq!(derive_job_runtime_status(&job,""),"BLOCKED");
+    job["tasks"][2]["state"]=json!("QUEUED");
+    assert_eq!(derive_job_runtime_status(&job,""),"QUEUED");
+    job["tasks"][2]["state"]=json!("RUNNING");
+    assert_eq!(derive_job_runtime_status(&job,""),"RUNNING");
+    job["tasks"][2]["state"]=json!("CANCELLED");
+    job["tasks"][1]["state"]=json!("AWAITING_DECISION");
+    assert_eq!(derive_job_runtime_status(&job,""),"WAITING");
+    job["tasks"][1]["state"]=json!("QUEUED");
+    assert_eq!(derive_job_runtime_status(&job,""),"QUEUED");
+    job["tasks"][1]["state"]=json!("RUNNING");
+    job["tasks"][1]["executionId"]=json!("active-execution");
+    assert_eq!(derive_job_runtime_status(&job,""),"RUNNING");
+    // Coordinator still participates in the durable completion gate.
+    assert_eq!(implementation_tasks(&job).len(),2);
+    assert!(!implementation_complete(&job));
+}

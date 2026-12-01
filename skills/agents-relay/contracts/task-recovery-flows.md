@@ -151,7 +151,8 @@ selected route, worker selection and prior cycle's route exclusions.
 Preserve the last retry's routing and failure evidence as audit metadata.
 The Router still applies current health, quota and policy gates. The
 automatic Troubleshooter and platform-failure paths retain their existing
-exclusion semantics. The Thread binding is not reset by retry; the Codex
+exclusion semantics. Manual retry also retires the previous Troubleshooter-owned escalation or exact-original recovery resolution into bounded Task `resolutionHistory`, even if the Troubleshooter is already cancelled. A direct Troubleshooter cancellation retires only its verified matching pending escalation gate, not another execution's gate. Independent dependency resolutions and actual dependencies remain intact; retirement is not proof of resolution.
+The Thread binding is not reset by retry; the Codex
 adapter independently decides compatible resume versus fresh Thread.
 
 ## Codex Thread isolation
