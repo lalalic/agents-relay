@@ -459,6 +459,16 @@ pub fn workspace_control<B:WorkspaceControlBackend>(
                 return Err("task.complete requires matching repository, Task/Execution IDs and bounded summary".into());
             }
             let original=task(&job,task_id).ok_or("task.complete Task not found")?;
+            let final_url=body.get("finalUrl");
+            if let Some(value)=final_url{
+                let valid=value.as_str().filter(|s|s.trim()==*s && (s.to_ascii_lowercase().starts_with("http://")||s.to_ascii_lowercase().starts_with("https://"))).and_then(|s|url::Url::parse(s).ok())
+                    .is_some_and(|u|matches!(u.scheme(),"http"|"https")
+                        &&u.has_host()&&u.username().is_empty()&&u.password().is_none());
+                if !valid{return Err("task.complete finalUrl must be an absolute HTTP(S) URL without credentials".into());}
+                if original.get("dagNode").is_some_and(|v|!v.is_null()){
+                    return Err("DAG completion declares finalUrl in the structured result output, not --final-url".into());
+                }
+            }
             if original.get("dagNode").is_some_and(|v|!v.is_null()){
                 if !commit_sha.is_empty()||original["gitDeliveryRequired"]==true{
                     return Err("DAG file-result completion must not carry a Git commit SHA".into());
@@ -477,10 +487,14 @@ pub fn workspace_control<B:WorkspaceControlBackend>(
                 // event or mutating SQLite. Errors return to THIS worker,
                 // leaving RUNNING so it can repair and retry in place.
                 let proof=backend.validate_dag_result(&job,original)?;
+                let mut data=json!({"validated_dag_result":true,"dag_result_proof":proof});
+                if let Some(url)=proof.get("finalUrl"){
+                    data["output"]=json!({"finalUrl":url});
+                }
                 let event=event_for(&job_id,task_id,
                     original.get("parentTaskId").and_then(Value::as_str),
                     "task.completed","succeeded",summary,Some("worker"),
-                    Some(json!({"validated_dag_result":true,"dag_result_proof":proof})),
+                    Some(data),
                     Some(json!({"id":execution_event_source(&job_id,task_id,execution_id),
                         "agent":field(original,"agentName"),
                         "component":"agents-relay-cli"})));
@@ -526,10 +540,12 @@ pub fn workspace_control<B:WorkspaceControlBackend>(
                 current["updatedAt"]=json!(iso8601_now());
                 Ok(())
             })?;
+            let mut data=json!({"commit_sha":commit_sha,"verified_git_delivery":true});
+            if let Some(url)=final_url{data["output"]=json!({"finalUrl":url});}
             let event=event_for(&job_id,task_id,
                 original.get("parentTaskId").and_then(Value::as_str),
                 "task.completed","succeeded",summary,Some("worker"),
-                Some(json!({"commit_sha":commit_sha,"verified_git_delivery":true})),
+                Some(data),
                 Some(json!({"id":execution_event_source(&job_id,task_id,execution_id),
                     "agent":original.get("agentName").and_then(Value::as_str).unwrap_or("worker"),
                     "component":"agents-relay-cli"})));

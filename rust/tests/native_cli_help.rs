@@ -2,7 +2,7 @@
 use agents_relay_rust2::cli_help::{help_text, CLI_HELP_ENTRIES, CLI_USAGE};
 #[test]
 fn all_source_help_keys_are_present_and_not_empty() {
-    assert_eq!(CLI_HELP_ENTRIES.len(), 49);
+    assert_eq!(CLI_HELP_ENTRIES.len(), 50);
     for (key, content) in CLI_HELP_ENTRIES {
         assert!(!key.is_empty());
         assert!(!content.trim().is_empty(), "Missing Help for {key}");
@@ -20,6 +20,7 @@ fn combined_action_help_preserves_correct_subcommands_and_unknown_fallback() {
         help_text(Some("task complete"), None)
     );
     assert!(help_text(Some("task complete"), None).contains("--commit-sha"));
+    assert!(help_text(Some("task complete"), None).contains("--final-url"));
     assert_eq!(
         help_text(Some("task"), Some("comments")),
         help_text(Some("task comments"), None)

@@ -40,6 +40,17 @@ identity; Shortcuts must not construct lifecycle event sources themselves.
 
 `task.blocked` and `task.unblocked` are **Relay-owned lifecycle facts**, not agent terminal outcomes. Transport acceptance is not proof Relay accepted the transition. Every lifecycle event must use the exact Job, Task, and execution source identity provided by Relay; stale/duplicate execution events cannot change current state.
 
+## Optional final output link
+
+Any Agent may declare one final output link as `data.output.finalUrl` in its
+accepted `task.completed` event. Use an absolute HTTP(S) URL without embedded
+credentials, pointing to an authorized, verified deliverable. Script Shortcuts
+and DAG Model Workers declare `output.finalUrl` in their structured result;
+commit-required Model Workers pass `--final-url URL` to `task complete`.
+Relay retains it with the accepted Task result; Dashboard shows an Output link
+when the URL is valid. Missing or malformed URLs are not links and do not
+replace any role-specific completion or validation requirement.
+
 ## Role-specific completed data
 
 | Role | `task.completed.data` | Relay action |

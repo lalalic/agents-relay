@@ -16,7 +16,7 @@ fn fixture()->(PathBuf,PathBuf,PathBuf){
     fs::write(project.join("agents/fixture.agent.md"),
         "---\nname: fixture\ncapabilities: [script]\n---\n# Fixture\n").unwrap();
     fs::write(project.join("agents/.shortcut/fixture.agent.mjs"),
-        "export async function run({input}) {return {status:'COMPLETED',output:{ok:true,execution:input.executionId},artifacts:{}};}\n").unwrap();
+        "export async function run({input}) {return {status:'COMPLETED',output:{ok:true,finalUrl:\"https://example.test/film\",execution:input.executionId},artifacts:{}};}\n").unwrap();
     let db=root.join("relay.sqlite");
     (root,project,db)
 }
@@ -58,6 +58,7 @@ fn real_worker_script_module_succeeds_only_after_sqlite_and_graph_started_and_co
     assert!(record["endedAt"].is_string(),"Completed Worker process has durable end receipt");
     assert_eq!(persisted["tasks"][0]["result"]["data"]["status"],"COMPLETED");
     assert_eq!(persisted["tasks"][0]["result"]["data"]["output"]["ok"],true);
+    assert_eq!(persisted["tasks"][0]["result"]["data"]["output"]["finalUrl"],"https://example.test/film");
     let output:Value=serde_json::from_str(&fs::read_to_string(root.join("output.json")).unwrap()).unwrap();
     assert_eq!(output["output"]["ok"],true);
     assert!(run_claimed_script_task(&db,&graph(),&candidate,&task,&interpreter,6000).is_err(),

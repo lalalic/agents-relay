@@ -289,8 +289,8 @@ impl ReconcilerRuntime{
                     execution_event_source(field(job,"id"),task_id,generation));
             }
         }
-        if let Some(old)=event_execution.filter(|id|id!=&prev){
-            result.cancel_generations.push(old);
+        if let Some(old)=event_execution.as_ref().filter(|id|*id!=&prev){
+            result.cancel_generations.push(old.clone());
         }
         if !prev.is_empty(){result.cancel_generations.push(prev.clone());}
         let now=iso8601_now();
@@ -305,6 +305,9 @@ impl ReconcilerRuntime{
                     event.get("message").and_then(Value::as_str)
                         .unwrap_or("Task completed"),
                     "data":event.get("data")});
+                if event.pointer("/data/output/finalUrl").is_some_and(Value::is_string){
+                    candidate["result"]["executionId"]=json!(terminal_execution);
+                }
                 candidate["error"]=Value::Null;
                 if let Some(map)=candidate.as_object_mut(){
                     map.remove("failureReason");

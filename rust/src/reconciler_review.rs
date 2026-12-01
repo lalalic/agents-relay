@@ -502,6 +502,9 @@ pub fn apply_review_event(
         candidate["result"]=json!({"summary":event.get("message")
             .and_then(Value::as_str).unwrap_or("Review settled"),
             "data":event.get("data")});
+        if event.pointer("/data/output/finalUrl").is_some_and(Value::is_string){
+            candidate["result"]["executionId"]=original["executionId"].clone();
+        }
     }
     result.job["tasks"][index]=candidate;
     let mut normalized_data=event.get("data").cloned().unwrap_or(json!({}));

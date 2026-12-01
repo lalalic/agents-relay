@@ -500,11 +500,14 @@ fn correlated_model_worker_event_stream_is_graph_sqlite_durable_and_replay_fence
     assert!(collision.contains("workflow event key collision"),"{collision}");
     assert_eq!(store.load_job("17").unwrap().unwrap(),progress_state,
         "Colliding progress event must not mutate the committed Task snapshot");
-    let completed=generated("task.completed","completed","verified model result");
+    let mut completed=generated("task.completed","completed","verified model result");
+    completed["data"]["output"]=json!({"finalUrl":"https://example.test/report"});
     let complete_state=host.accept_model_worker_event("17","2",execution,&completed).unwrap();
     assert_eq!(complete_state["tasks"][0]["state"],"SUCCEEDED");
     assert!(complete_state["tasks"][0]["executionId"].is_null());
     assert_eq!(complete_state["tasks"][0]["result"]["summary"],"verified model result");
+    assert_eq!(complete_state["tasks"][0]["result"]["data"]["output"]["finalUrl"],"https://example.test/report");
+    assert_eq!(complete_state["tasks"][0]["result"]["executionId"],execution);
     let audit=fs::read_to_string(&audit_path).unwrap();
     let records=audit.lines().map(|line|serde_json::from_str::<Value>(line).unwrap())
         .collect::<Vec<_>>();
@@ -972,7 +975,7 @@ fn dag_cli_terminal_is_durable_and_idempotent_without_a_broker(){
     fs::create_dir_all(&dir).unwrap();
     git(&project,&["init","-q","-b","main"]);
     let result=dir.join("child.json");
-    fs::write(&result,r#"{"status":"COMPLETED","output":{},"artifacts":[]}"#).unwrap();
+    fs::write(&result,r#"{"status":"COMPLETED","output":{"finalUrl":"https://example.test/dag"},"artifacts":[]}"#).unwrap();
     let store=SQLiteRelayStore::open(&root.join("relay.sqlite"),Some("17")).unwrap();
     let mut snapshot=completed_planned_job(&project,"file");
     snapshot["tasks"][0]=json!({
@@ -991,6 +994,7 @@ fn dag_cli_terminal_is_durable_and_idempotent_without_a_broker(){
     assert_eq!(workspace_control(&mut host,&request).unwrap()["idempotent"],true);
     let persisted=store.load_job("17").unwrap().unwrap();
     assert_eq!(persisted["tasks"][0]["state"],"SUCCEEDED");
+    assert_eq!(persisted["tasks"][0]["result"]["data"]["output"]["finalUrl"],"https://example.test/dag");
     let (count,kind,state):(i64,String,String)=store.db.query_row(
         "SELECT count(*),event_id,state FROM workflow_event_outbox WHERE event_key LIKE 'model-event/17/2/test-execution/%'",
         [],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();

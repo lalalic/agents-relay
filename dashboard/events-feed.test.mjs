@@ -11,7 +11,7 @@ function helper(name){
   assert.ok(start>=0,`${name} is present in shipped dashboard`);
   const body=script.slice(start).match(/^[\s\S]*?\n}/);
   assert.ok(body,`${name} has a complete body`);
-  return vm.runInNewContext(`(${body[0]})`);
+  return vm.runInNewContext(`(${body[0]})`,{URL});
 }
 const isSelectedEvent=helper('isSelectedEvent');
 const eventMessage=helper('eventMessage');
@@ -44,4 +44,11 @@ test('structured evidence is readable and summaries are bounded',()=>{
   assert.equal(eventMessage({...event,data:{...event.data,evidence:{verified:true}}}),'{"verified":true}');
   assert.equal(eventMessage({...event,data:{...event.data,evidence:{}}}),'editor-rough-render');
   assert.equal(eventMessage({...event,message:'x'.repeat(700)}).length,650);
+});
+
+test('final output links allow only absolute HTTP(S) without credentials',()=>{
+  const safe=helper('safeFinalUrl');
+  assert.equal(safe('https://example.test/video.mp4?revision=1'),'https://example.test/video.mp4?revision=1');
+  assert.equal(safe('http://localhost:8787/view'),'http://localhost:8787/view');
+  for(const invalid of [null,{},'', 'javascript:alert(1)','data:text/html,foo','file:///tmp/video.mp4','//example.test/video','https://user:secret@example.test/','https:example.test',' https://example.test/'])assert.equal(safe(invalid),null,String(invalid));
 });

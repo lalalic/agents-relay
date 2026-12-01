@@ -141,6 +141,14 @@ fn real_chrome_dashboard_regressions() {
                 job["tasks"][0]["startedAt"] = json!(at);
             }
             if id == "92" {
+                for (task_id,url) in [("928","https://example.test/final.mp4"),("929","javascript:alert(1)")] {
+                    job["tasks"].as_array_mut().unwrap().push(json!({
+                        "id":task_id,"jobId":id,"title":"Completed output","kind":"work",
+                        "adapter":"codex","state":"SUCCEEDED","attempt":1,"maxAttempts":1,
+                        "dependencies":[],"result":{"executionId":"fixture-execution","data":{"output":{"finalUrl":url}}},
+                        "createdAt":at,"updatedAt":at
+                    }));
+                }
                 job["tasks"].as_array_mut().unwrap().push(json!({
                     "id":"922","jobId":id,"title":"Neo profile task","kind":"work",
                     "adapter":"codex","state":"QUEUED","attempt":1,"maxAttempts":1,

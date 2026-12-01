@@ -71,8 +71,12 @@ fn capture_file_receipt(job:&Value,task:&Value)->Result<Value,String>{
         .filter(|result|result.status.success())
         .map(|result|String::from_utf8_lossy(&result.stdout).trim().to_string())
         .filter(|value|!value.is_empty());
-    Ok(json!({"resultPath":output,"resultSha256":result_sha256,"artifacts":artifacts,
-        "runHead":run_head}))
+    let mut receipt=json!({"resultPath":output,"resultSha256":result_sha256,"artifacts":artifacts,
+        "runHead":run_head});
+    if let Some(url)=payload.pointer("/output/finalUrl").and_then(Value::as_str){
+        receipt["finalUrl"]=json!(url);
+    }
+    Ok(receipt)
 }
 
 /// Validate the structural result, real stage contract, and artifact existence.
@@ -107,7 +111,8 @@ pub fn verify_dag_precompletion_receipt(job:&Value,task:&Value,receipt:&Value)->
     let fresh=capture_file_receipt(job,task)?;
     if fresh.get("resultPath")!=receipt.get("resultPath")
         ||fresh.get("resultSha256")!=receipt.get("resultSha256")
-        ||fresh.get("artifacts")!=receipt.get("artifacts"){
+        ||fresh.get("artifacts")!=receipt.get("artifacts")
+        ||fresh.get("finalUrl")!=receipt.get("finalUrl"){
         return Err("DAG_PRECOMPLETION_STALE: result or artifact changed after validation; repair and retry in this execution".into());
     }
     Ok(())

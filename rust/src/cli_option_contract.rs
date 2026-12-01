@@ -75,6 +75,7 @@ pub fn validate_cli_options(args: &[String]) -> Result<(), String> {
         "--facts",
         "--failure-kind",
         "--file",
+        "--final-url",
         "--findings-file",
         "--force-restate",
         "--foreground",

@@ -212,6 +212,13 @@ fn execution_bootstrap(input: &Value, contracts: &[String]) -> Result<Vec<String
         "Verify the initial start publication receipt and authoritative context for this execution; confirm RUNNING before product work. On continuation, recover the checkpoint and continue only unfinished work. Use the returned objective/input/output as authoritative.".into(),
         format!("Progress: `{}`", publish("task.progress", progress)),
         success,
+        if has("source-task-completion") {
+            "Optional final deliverable: append --final-url URL to the bound completion command (verified authorized HTTP(S) URL).".into()
+        } else if has("dag-task-completion") {
+            "Optional final deliverable: write output.finalUrl in the declared structured result (verified authorized HTTP(S) URL).".into()
+        } else {
+            "Optional final deliverable: include data.output.finalUrl in the bound completion event (verified authorized HTTP(S) URL).".into()
+        },
         format!("Fail: `{}`", publish("task.failed", failure)),
         format!("Verify accepted terminal state for this exact execution: `{show}`"),
         "Replace only result/progress/failure placeholders with actual evidence; serialize valid JSON and shell-quote it safely. Do not send example placeholders. For event completion, apply the trusted role-specific schema. Do not publish both terminal outcomes. Use owning Skills on demand for advanced operations or recovery, not for these bound commands.".into(),

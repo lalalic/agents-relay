@@ -168,10 +168,13 @@ fn real_git_commit_cli_graph_and_sqlite_end_to_end_deny_forgery_and_replay(){
     assert!(error.contains("trailers"),"{error}");
     assert!(backend.wakes.is_empty());
     let good=f.commit(true);
-    let result=workspace_control(&mut backend,&f.request(&good)).unwrap();
+    let mut request=f.request(&good);
+    request["finalUrl"]=json!("https://example.test/deployment");
+    let result=workspace_control(&mut backend,&request).unwrap();
     assert_eq!(result["accepted"],true);
     assert_eq!(result["task"]["state"],"SUCCEEDED");
     assert_eq!(result["task"]["result"]["summary"],"Verified source commit");
+    assert_eq!(result["task"]["result"]["data"]["output"]["finalUrl"],"https://example.test/deployment");
     let saved=backend.db.load_job("1").unwrap().unwrap();
     assert_eq!(saved["tasks"][0]["gitDelivery"]["commitSha"],good);
     assert!(saved["tasks"][0]["executionId"].is_null());
@@ -349,14 +352,14 @@ fn native_cli_task_complete_routes_exact_request_to_daemon_control_only(){
     let sha="b".repeat(40);
     let args=["task","complete","--id","1","--task-id","task-2",
         "--repo","root","--execution-id","ex-1","--commit-sha",&sha,
-        "--summary","actual proof"].map(str::to_string);
+        "--summary","actual proof","--final-url","https://example.test/deployment"].map(str::to_string);
     let mut capture=CliCapture{request:None};
     let result=run_cli(&mut capture,&args,None).unwrap();
     assert_eq!(result["accepted"],true);
     assert_eq!(capture.request.as_ref().unwrap(),&json!({
         "command":"task.complete","jobId":"1","taskId":"task-2",
         "repository":"root","executionId":"ex-1","commitSha":sha,
-        "summary":"actual proof"}));
+        "summary":"actual proof","finalUrl":"https://example.test/deployment"}));
     let bad=["task","complete","--id","1"].map(str::to_string);
     let mut rejected=CliCapture{request:None};
     assert!(run_cli(&mut rejected,&bad,None).unwrap_err().contains("--execution-id"));
