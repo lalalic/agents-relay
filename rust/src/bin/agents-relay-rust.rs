@@ -445,8 +445,24 @@ fn main() {
         );
         return;
     }
+    // Recovery input supports stdin without re-reading or changing the
+    // original Task. Bound its size before passing it to the CLI transport.
+    let recovery_stdin = if arguments.first().is_some_and(|a|a=="task")
+        && arguments.get(1).is_some_and(|a|matches!(a.as_str(),"retry"|"recover"))
+        && arg(&arguments,"--input-file","")=="-" {
+        use std::io::Read;
+        let mut bytes=Vec::new();
+        if let Err(error)=std::io::stdin().take(16385).read_to_end(&mut bytes){
+            eprintln!("Recovery input read failed: {error}");std::process::exit(1);
+        }
+        if bytes.len()>16384{eprintln!("Recovery input exceeds 16384 bytes");std::process::exit(1);}
+        match String::from_utf8(bytes){
+            Ok(input)=>Some(input),
+            Err(error)=>{eprintln!("Recovery input is not UTF-8: {error}");std::process::exit(1);}
+        }
+    }else{None};
     let mut port = DaemonClient;
-    match run_cli(&mut port, &arguments, None) {
+    match run_cli(&mut port, &arguments, recovery_stdin.as_deref()) {
         Ok(Value::String(help))
             if arguments.is_empty()
                 || arguments

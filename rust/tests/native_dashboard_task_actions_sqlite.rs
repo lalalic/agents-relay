@@ -1235,3 +1235,95 @@ fn background_history_wait_never_blocks_scheduler_and_retains_execution_fence(){
     let rows:i64=store.db.query_row("SELECT count(*) FROM workflow_event_outbox WHERE event_key LIKE 'model-event/15/7/%'",[],|r|r.get(0)).unwrap();
     assert_eq!(rows,2);drop(host);
 }
+
+
+#[test]
+fn recovery_input_commits_separately_and_is_consumed_by_exact_claim(){
+ use agents_relay_rust2::{reconciler::Reconciler,managed_worker_input::recovery_assignment};
+ let f=Fixture::new();
+ let store=SQLiteRelayStore::open_without_claim_reset(
+  &relay_unified_store_path(&f.config.store_directory),Some("15")).unwrap();
+ let mut job=f.job();
+ job["tasks"][0]["input"]=json!("original task input");
+ job["tasks"][0]["error"]=json!("old failure");
+ job["tasks"][0]["executionHistory"]=json!([{"id":"old-exec","attempt":2}]);
+ store.save_job(&job).unwrap();
+ let mut host=IsolatedSQLiteWriteHost::new(f.config.clone());
+ let bad=json!({"jobId":"15","taskId":"7","action":"retry","continuationInput":""});
+ assert!(DaemonServices::task_command(&mut host,&bad).is_err());
+ assert_eq!(f.job(),job);
+ let request=json!({"jobId":"15","taskId":"7","action":"retry","continuationInput":"continue review"});
+ let queued=DaemonServices::task_command(&mut host,&request).unwrap();
+ assert_eq!(queued["tasks"][0]["input"],"original task input");
+ assert_eq!(queued["tasks"][0]["pendingRecovery"]["input"],"continue review");
+ assert_eq!(queued["tasks"][0]["pendingRecovery"]["failureReason"],"old failure");
+ assert_eq!(queued,f.job());
+ drop(host);
+ let mut rec=Reconciler::new(graph(),f.config.store_directory.clone(),f.root.join("profiles"),
+   f.root.join("routing.json"),f.root.join("rules.md"),json!({"owner":"recovery-test"}));
+ let claim=rec.claim_task_execution(&f.job(),"7").unwrap().unwrap();
+ let t=&claim["tasks"][0];
+ assert!(t.get("pendingRecovery").is_none());
+ assert_eq!(t["executionHistory"][1]["recovery"]["input"],"continue review");
+ assert_eq!(t["executionHistory"][1]["id"],t["executionId"]);
+ assert!(recovery_assignment(t).unwrap().contains("continue review"));
+ store.save_job(&claim).unwrap();
+ let mut next=f.job();
+ next["tasks"][0]["state"]=json!("FAILED");
+ next["tasks"][0]["executionId"]=Value::Null;
+ store.save_job(&next).unwrap();
+ let mut host=IsolatedSQLiteWriteHost::new(f.config.clone());
+ let no_input=DaemonServices::task_command(&mut host,&json!({"jobId":"15","taskId":"7","action":"retry"})).unwrap();
+ let claim2=rec.claim_task_execution(&no_input,"7").unwrap().unwrap();
+ let t2=&claim2["tasks"][0];
+ assert!(t2["executionHistory"][2]["recovery"].get("input").is_none());
+ assert!(!recovery_assignment(t2).unwrap().contains("continue review"));
+ assert_eq!(t2["input"],"original task input");
+}
+
+
+#[test]
+fn recovery_agent_instruction_uses_graph_authorized_original_task_only(){
+ use agents_relay_rust2::{task_actions::dispatch_task_action_snapshot,
+   reconciler::Reconciler,managed_worker_input::recovery_assignment};
+ let f=Fixture::new();let mut job=f.job();
+ job["tasks"][0]["input"]=json!("unchanged assignment");
+ job["tasks"][0]["agentName"]=json!("editor");
+ job["tasks"][0]["error"]=json!("prior failure");
+ job["tasks"][0]["executionHistory"]=json!([{"id":"old","attempt":2}]);
+ job["tasks"].as_array_mut().unwrap().push(json!({"id":"8","jobId":"15","kind":"work",
+   "state":"RUNNING","agentName":"troubleshooter","parentTaskId":"7","executionId":"repair-exec",
+   "attempt":1,"maxAttempts":1,"dependencies":[]}));
+ let request=json!({"id":"task.recover","taskId":"7","recoveryTaskId":"8",
+   "continuationInput":"Use verified fix, then finish", "recoveryDiagnosis":{
+    "failureKind":"task_failure","reason":"fixed prerequisite","evidence":"verified receipt","reroute":false}});
+ let (queued,task)=dispatch_task_action_snapshot(&graph(),&job,&request,None).unwrap();
+ assert_eq!(task["input"],"unchanged assignment");
+ assert_eq!(task["pendingRecovery"]["source"],"agent");
+ assert_eq!(task["pendingRecovery"]["recoveryTaskId"],"8");
+ assert_eq!(task["pendingRecovery"]["diagnosis"]["reason"],"fixed prerequisite");
+ assert_eq!(queued["tasks"][1]["state"],"RUNNING");
+ let mut rec=Reconciler::new(graph(),f.config.store_directory.clone(),f.root.join("profiles"),
+   f.root.join("routing.json"),f.root.join("rules.md"),json!({"owner":"recovery-agent-test"}));
+ // A live Troubleshooter may fence the original claim. Verify the pending
+ // instruction on the ordinary claim after the Troubleshooter exits.
+ let mut ready=queued;ready["tasks"][1]["state"]=json!("SUCCEEDED");ready["tasks"][1]["executionId"]=Value::Null;
+ let claim=rec.claim_task_execution(&ready,"7").unwrap().unwrap();
+ let prompt=recovery_assignment(&claim["tasks"][0]).unwrap();
+ assert!(prompt.contains("Use verified fix, then finish")&&prompt.contains("verified receipt"));
+ let mut unrelated=job.clone();unrelated["tasks"][1]["parentTaskId"]=json!("unrelated");
+ assert!(dispatch_task_action_snapshot(&graph(),&unrelated,&request,None).is_err());
+}
+
+#[test]
+fn recovery_input_survives_provider_fallback_only_within_same_attempt(){
+    use agents_relay_rust2::task_actions::claim_recovery;
+    let mut task=json!({"executionHistory":[{"id":"old","attempt":2,
+        "recovery":{"source":"operator","input":"continue cut"}}]});
+    let mut fallback=json!({"id":"replacement","attempt":2});
+    claim_recovery(&mut task,&mut fallback);
+    assert_eq!(fallback["recovery"]["input"],"continue cut");
+    let mut retry=json!({"id":"later","attempt":3});
+    claim_recovery(&mut task,&mut retry);
+    assert!(retry["recovery"].get("input").is_none());
+}

@@ -661,8 +661,10 @@ impl Reconciler{
         }
         let mut history=next.get("executionHistory").and_then(Value::as_array)
             .cloned().unwrap_or_default();
-        history.push(json!({"id":execution_id,
-            "attempt":next.get("attempt"),"startedAt":iso8601_now()}));
+        let mut entry=json!({"id":execution_id,
+            "attempt":next.get("attempt"),"startedAt":iso8601_now()});
+        crate::task_actions::claim_recovery(next,&mut entry);
+        history.push(entry);
         if history.len()>8{history.drain(..history.len()-8);}
         next["executionHistory"]=json!(history);
         Ok(Some(candidate))

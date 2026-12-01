@@ -575,7 +575,8 @@ pub fn workspace_control<B:WorkspaceControlBackend>(
                 let recovery=js_text(body,"recoveryTaskId");
                 let request=json!({"id":"task.recover","taskId":id,
                     "recoveryTaskId":recovery,
-                    "recoveryDiagnosis":body.get("recoveryDiagnosis")});
+                    "recoveryDiagnosis":body.get("recoveryDiagnosis"),
+                    "continuationInput":body.get("continuationInput")});
                 dispatch_task_action_snapshot(&graph,&job,&request,None)?.0
             };
             persist_candidate(backend,&job_id,&job,&snapshot)?;

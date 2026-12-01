@@ -154,6 +154,10 @@ automatic Troubleshooter and platform-failure paths retain their existing
 exclusion semantics. The Thread binding is not reset by retry; the Codex
 adapter independently decides compatible resume versus fresh Thread.
 
+## Recovery continuation input
+
+`task retry --input TEXT` (or `--input-file PATH|-`) accepts optional operator direction. An active Troubleshooter can supply the same options to `task recover`. Relay stores the direction separately from Task input and consumes it atomically into the next execution history record. The prompt includes prior failure evidence and instructs the Worker to verify existing artifacts, recover authoritative context and finish only remaining work. On a compatible Thread resume, never replay historical conversation; on a new Thread use the original assignment retrieved through the current execution binding. Preserve the current Agent and mandatory Contracts. Recovery instructions never authorize bypassing verification, scope or lifecycle gates. A provider fallback within the same logical attempt retains its continuation instruction. A later logical retry without input does not inherit the earlier instruction.
+
 ## Codex Thread isolation
 
 Provider fallback retains the durable Task or Plan identity, not its provider

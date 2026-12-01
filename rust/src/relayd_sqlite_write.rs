@@ -964,10 +964,17 @@ impl IsolatedSQLiteWriteHost {
     }
     fn apply_dashboard_task_action(&mut self,id:&str,task_id:&str,action:&str)
         ->Result<Value,String>{
+        self.apply_task_action_with_input(id,task_id,action,None)
+    }
+    fn apply_task_action_with_input(&mut self,id:&str,task_id:&str,action:&str,input:Option<&Value>)
+        ->Result<Value,String>{
         let current=self.scoped(id)?.load_job(id)?
             .ok_or_else(||format!("SQLite Job {id} not found"))?;
         self.isolated_project(&current)?;
-        let command=dashboard_task_action(&current,task_id,action)?;
+        let mut command=dashboard_task_action(&current,task_id,action)?;
+        if action=="retry"{
+            if let Some(input)=input{command["continuationInput"]=input.clone();}
+        }
         let result=crate::task_actions::dispatch_task_action(
             &self.config.graph_directory,&*self.scoped(id)?,&command)?;
         self.wake(id,"dashboard.task.action")?;
@@ -1756,8 +1763,8 @@ impl DaemonServices for IsolatedSQLiteWriteHost {
         let id=field(body,"jobId");
         let task_id=field(body,"taskId");
         match field(body,"action"){
-            "retry"|"cancel"=>self.apply_dashboard_task_action(
-                id,task_id,field(body,"action")),
+            "retry"|"cancel"=>self.apply_task_action_with_input(
+                id,task_id,field(body,"action"),body.get("continuationInput")),
             "update"=>{
                 let current=self.scoped(id)?.load_job(id)?
                     .ok_or_else(||format!("SQLite Job {id} not found"))?;
