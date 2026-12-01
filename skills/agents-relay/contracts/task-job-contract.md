@@ -94,6 +94,17 @@ considers newly ready dependent nodes, launching independent branches in
 parallel when global capacity permits. `QUEUED` is a persisted recovery and
 capacity boundary, not a reason to wait for the next global scan.
 
+The sole terminal Job reopen transition is the Graph-owned `project.rerun`
+edge for a declared private Project Run with `rerunEnabled: true`. Its trusted
+Neo caller atomically appends one node Revision Task to the same Job, Run,
+Coordinator and DAG. The existing dependency-revision graph handles opted-in
+Project DAG downstream revalidation; original Tasks, Coordinator receipt and
+historical result receipts are retained. Read current Run artifacts and structured
+predecessor results without comparing them to historical content fingerprints;
+normal validation of the new Task result still applies. This is not a general Job rerun or
+Task revise interface. Review, merge and publication authorization are never
+inherited.
+
 `Request Changes` on an Agent's human Preview requeues the **same Agent Task**
 with feedback, not a fresh revision Task. The Task's new execution can use a
 Model executor for edits and return to Script for validation. A Task cannot

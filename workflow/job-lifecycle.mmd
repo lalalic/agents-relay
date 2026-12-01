@@ -14,6 +14,8 @@ cancelActive["action: effect.cancelActiveTasks"]
 localCompletionGuard["guard: localCompletionAllowed"]
 localMergeReadyGuard["guard: localMergeReady"]
 localMergeDelivery["action: effect.deliverLocalMerge"]
+projectDagRerunGuard["guard: projectDagRerunEligible"]
+createProjectNodeRevision["action: projectRerun.createRevisionTask"]
 
 draft -->|on: activate| active
 draft -->|on: cancel| cancelDraft
@@ -37,3 +39,8 @@ active -->|on: effect.deliverLocalMerge.failed| active
 
 cancelled -->|on: effect.cancelActiveTasks.failed| cancelled
 completed -->|on: effect.cleanupJobWorktree.failed| completed
+%% This is the sole terminal-to-active edge: the trusted private Project Run
+%% ingress validates authorization and atomically creates one node Revision Task.
+completed -->|on: project.rerun| projectDagRerunGuard
+projectDagRerunGuard -->|true| createProjectNodeRevision
+createProjectNodeRevision --> active

@@ -135,6 +135,29 @@ pub fn compatible_thread<'a>(record: &'a Value, route: &Value) -> Option<&'a str
     }
 }
 
+/// Revision Tasks share the original successful worker conversation but own
+/// a fresh execution lease. Never silently discard a known bound thread.
+pub(crate) fn inherit_revision_thread(prior:&Value,revision:&mut Value)->Result<(),String>{
+    if field(prior,"adapter")!="codex" || !valid_thread_id(field(prior,"threadId")) {return Ok(());}
+    revision["threadId"]=prior["threadId"].clone();
+    if let Some(binding)=prior.get("threadRoute") { revision["threadRoute"]=binding.clone(); }
+    // Older successful Tasks may have a thread ID without a verified route.
+    // Preserve the ID for the existing explicit recovery prompt and let the
+    // normal router select a model; do not pretend this is a compatible resume.
+    let binding=thread_route(&prior["threadRoute"]);
+    if binding.is_null(){return Ok(());}
+    if let Some(route)=prior.get("routing").filter(|r|r.is_object()) {
+        if compatible_thread(prior,route).is_none(){return Err("Revision Codex thread route incompatible; explicit recovery required".into());}
+        revision["routing"]=route.clone();
+    } else {
+        // The thread binding, rather than a mutable routing decision, is the
+        // durable provenance of the actual provider/model/profile.
+        revision["routing"]=binding;
+    }
+    if let Some(selection)=prior.get("workerSelection"){revision["workerSelection"]=selection.clone();}
+    Ok(())
+}
+
 /// Locate exactly one filename matching a trusted Codex UUID, without
 /// opening or interpreting any JSONL. Reject symlink entries and ambiguity.
 /// Codex sessions are year/month/day directories; archived sessions are flat.
@@ -560,4 +583,30 @@ pub fn resumable_provider_failure(stdout: &str, thread_id: &str) -> Option<(&'st
         facts.observe(line);
     }
     facts.resumable_provider_failure(thread_id)
+}
+
+#[cfg(test)]
+mod revision_thread_tests {
+    use super::*;
+    #[test]
+    fn revision_inherits_compatible_thread_and_route_without_execution_id() {
+        let prior=json!({"adapter":"codex","threadId":"01a2327b-7f10-7161-86d2-0ee79274a502","threadRoute":{"provider":"neo-local","model":"neo","profile":"neo"},"routing":{"provider":"neo-local","model":"neo","profile":"neo","reasoning":"medium"},"executionId":"old","workerSelection":{"workerId":"codex"}});
+        let mut next=json!({"adapter":"codex","executionId":null,"revision":{"kind":"revalidate"}});
+        inherit_revision_thread(&prior,&mut next).unwrap();
+        assert_eq!(compatible_thread(&next,&next["routing"]),prior["threadId"].as_str());
+        assert!(next["executionId"].is_null());
+        assert_eq!(next["workerSelection"],prior["workerSelection"]);
+        let mut incompatible=prior.clone(); incompatible["routing"]["profile"]=json!("other");
+        assert!(inherit_revision_thread(&incompatible,&mut json!({})).is_err());
+        let mut legacy=json!({"adapter":"codex","threadId":prior["threadId"]});
+        let mut unbound=json!({"adapter":"codex"});
+        inherit_revision_thread(&legacy,&mut unbound).unwrap();
+        assert_eq!(unbound["threadId"],prior["threadId"]);
+        assert!(unbound.get("routing").is_none());
+        legacy["threadRoute"]=prior["threadRoute"].clone();
+        inherit_revision_thread(&legacy,&mut unbound).unwrap();
+        assert_eq!(compatible_thread(&unbound,&unbound["routing"]),prior["threadId"].as_str());
+        let mut script=json!({"adapter":"script"});
+        inherit_revision_thread(&script.clone(),&mut script).unwrap(); assert!(script.get("threadId").is_none());
+    }
 }

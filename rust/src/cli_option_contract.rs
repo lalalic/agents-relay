@@ -55,6 +55,7 @@ pub fn validate_cli_options(args: &[String]) -> Result<(), String> {
         "--dependent-task",
         "--deps",
         "--draft",
+        "--dry-run",
         "--endpoint",
         "--endpoint-kind",
         "--ephemeral",

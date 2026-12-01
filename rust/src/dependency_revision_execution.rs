@@ -6,7 +6,7 @@ use crate::{
     relay_store::SQLiteRelayStore,
     local_merge_lock::iso8601_now,
     review_revision_model::{
-        dependency_revision_vector, dependency_validity, same_dependency_revision_vector,
+        dependency_validity, same_dependency_revision_vector,
     },
     task_transitions::try_transition_task_event,
     workflow::{
@@ -40,8 +40,8 @@ fn prior_vector(job:&Value,original:&Value)->Result<Value,String> {
         .and_then(|child|child.pointer("/revision/dependencyVector").cloned())
     {return Ok(vector);}
     let mut vector=Map::new();
-    for id in dependencies(original) {
-        if dependency_validity(original,&id)?=="order-only"{continue;}
+    for id in dependencies(original){
+        if effective_dependency_validity(job,original,&id)?=="order-only"{continue;}
         let dependency=tasks(job).iter().find(|candidate|string(candidate,"id")==id)
             .ok_or_else(||format!("missing original dependency {id}"))?;
         let attempt=dependency.get("attempt").and_then(Value::as_i64)
@@ -50,6 +50,28 @@ fn prior_vector(job:&Value,original:&Value)->Result<Value,String> {
     }
     Ok(Value::Object(vector))
 }
+fn project_dag_edge_policy(job:&Value,task:&Value)->bool {
+    task.get("dagNode").is_some_and(Value::is_object)
+        && job.get("projectRerunRequests").and_then(Value::as_object).is_some_and(|requests|!requests.is_empty())
+}
+fn effective_dependency_validity(job:&Value,task:&Value,id:&str)->Result<String,String>{
+    let policy=dependency_validity(task,id)?;
+    if project_dag_edge_policy(job,task) && policy=="order-only" { return Ok("revalidate".into()); }
+    Ok(policy)
+}
+fn effective_dependency_vector(job:&Value,task:&Value)->Result<Value,String>{
+    let mut result=Map::new();
+    for id in dependencies(task){
+        if effective_dependency_validity(job,task,&id)?=="order-only"{continue;}
+        let original=tasks(job).iter().find(|candidate|string(candidate,"id")==id)
+            .ok_or_else(||format!("missing original dependency {id}"))?;
+        let selected=latest_direct_revision(job,original).unwrap_or_else(||original.clone());
+        if string(&selected,"state")!="SUCCEEDED"{return Err(format!("dependency has no successful evidence: {id}"));}
+        let attempt=selected.get("attempt").and_then(Value::as_i64).map(|n|n.to_string()).unwrap_or_else(||"undefined".into());
+        result.insert(id, json!(format!("{}:{attempt}",string(&selected,"id"))));
+    }
+    Ok(Value::Object(result))
+}
 pub fn dependency_revision_still_current(job:&Value,task:&Value)->bool {
     let Some(revision)=task.get("revision").filter(|r|!r.is_null()) else{return true;};
     if !matches!(string(revision,"kind"),"rerun"|"revalidate"){return true;}
@@ -57,14 +79,24 @@ pub fn dependency_revision_still_current(job:&Value,task:&Value)->bool {
         .find(|candidate|candidate.get("id")==revision.get("originalTaskId"))
     else{return false;};
     let Some(prior)=revision.get("dependencyVector") else{return false;};
-    let Ok(actual)=dependency_revision_vector(job,original) else{return false;};
+    let Ok(actual)=effective_dependency_vector(job,original) else{return false;};
     if !same_dependency_revision_vector(&actual,prior){return false;}
     dependencies(original).into_iter()
-        .filter(|id|dependency_validity(original,id).ok().as_deref()!=Some("order-only"))
+        .filter(|id|effective_dependency_validity(job,original,id).ok().as_deref()!=Some("order-only"))
         .all(|id|!tasks(job).iter().any(|other|
             other.get("id")!=task.get("id")
                 && other.pointer("/revision/originalTaskId")==Some(&json!(id))
                 && !matches!(string(other,"state"),"SUCCEEDED"|"CANCELLED")))
+}
+fn project_ancestors_settled(job:&Value,task:&Value,visited:&mut HashSet<String>)->bool {
+    for id in dependencies(task) {
+        if !visited.insert(id.clone()){continue;}
+        if tasks(job).iter().any(|t| t.pointer("/revision/originalTaskId")==Some(&json!(id))
+            && !matches!(string(t,"state"),"SUCCEEDED"|"CANCELLED")){return false;}
+        let Some(original)=tasks(job).iter().find(|t|string(t,"id")==id) else{return false;};
+        if !project_ancestors_settled(job,original,visited){return false;}
+    }
+    true
 }
 fn topo_visit(task:&Value,originals:&[Value],visited:&mut HashSet<String>,sorted:&mut Vec<Value>) {
     let id=string(task,"id").to_owned();
@@ -77,9 +109,9 @@ fn topo_visit(task:&Value,originals:&[Value],visited:&mut HashSet<String>,sorted
     }
     sorted.push(task.clone());
 }
-fn policy_deps(original:&Value)->Result<Vec<String>,String> {
+fn policy_deps(job:&Value,original:&Value)->Result<Vec<String>,String> {
     dependencies(original).into_iter()
-        .filter_map(|id|match dependency_validity(original,&id){
+        .filter_map(|id|match effective_dependency_validity(job,original,&id){
             Ok(policy) if policy!="order-only"=>Some(Ok(id)),
             Ok(_)=>None,
             Err(error)=>Some(Err(error)),
@@ -131,7 +163,7 @@ pub fn reconcile_dependency_revision_facts(
                 }
             }
         }
-        let policies=policy_deps(&original)?;
+        let policies=policy_deps(job,&original)?;
         if policies.is_empty(){continue;}
         let all_inputs_settled=policies.iter().all(|id|!tasks(job).iter().any(|task|
                 task.pointer("/revision/originalTaskId")==Some(&json!(id))
@@ -139,13 +171,13 @@ pub fn reconcile_dependency_revision_facts(
             && !tasks(job).iter().any(|task|
                 task.pointer("/revision/originalTaskId")==Some(&json!(original_id))
                     && !matches!(string(task,"state"),"SUCCEEDED"|"CANCELLED"));
-        if !all_inputs_settled {continue;}
-        let vector=dependency_revision_vector(job,&original)?;
+        if !all_inputs_settled || (project_dag_edge_policy(job,&original) && !project_ancestors_settled(job,&original,&mut HashSet::new())) {continue;}
+        let vector=effective_dependency_vector(job,&original)?;
         let previous=prior_vector(job,&original)?;
         let changed=!same_dependency_revision_vector(&vector,&previous);
         let rerun_required=policies.iter().any(|id|
             vector.get(id)!=previous.get(id)
-                && dependency_validity(&original,id).ok().as_deref()==Some("rerun"));
+                && effective_dependency_validity(job,&original,id).ok().as_deref()==Some("rerun"));
         let duplicate=tasks(job).iter().any(|task|
             task.pointer("/revision/originalTaskId")==Some(&json!(original_id))
                 && task.pointer("/revision/kind").and_then(Value::as_str)!=Some("targeted")
@@ -209,6 +241,45 @@ pub fn reconcile_dependency_revision_facts(
             format!("Original durable Task objective: {}",string(&original,"input")),
             format!("Original result: {}",original.get("result").unwrap_or(&Value::Null)),
         ].join("\n\n");
+        let project_dag=project_dag_edge_policy(job,&original);
+        let (input,output,dag_node)=if project_dag {
+            let mut document=serde_json::from_str::<Value>(string(&original,"input"))
+                .map_err(|e|format!("Project DAG input is not structured JSON: {e}"))?;
+            if !document.is_object(){return Err("Project DAG input must be a JSON object".into());}
+            let mut predecessor_outputs=Map::new();
+            let mut source_request=Value::Null;
+            for predecessor in &inputs {
+                let node=predecessor.pointer("/dagNode/nodeId").and_then(Value::as_str)
+                    .ok_or("Project DAG dependency has no node identity")?;
+                let root=Path::new(string(job,"projectRoot"));
+                let output=crate::project_dag_rerun::output(predecessor,root)?;
+                predecessor_outputs.insert(node.to_owned(),output);
+                if source_request.is_null(){source_request=serde_json::from_str::<Value>(string(predecessor,"input")).ok().and_then(|v|v.get("projectRerun").cloned()).unwrap_or(Value::Null);}
+            }
+            if source_request.is_null(){
+                source_request=tasks(job).iter().filter(|task|task.get("revision").is_some_and(|v|!v.is_null()))
+                    .filter_map(|task|serde_json::from_str::<Value>(string(task,"input")).ok()
+                        .and_then(|input|input.get("projectRerun").cloned())
+                        .filter(|marker|marker.get("requestId").is_some_and(|v|!v.is_null()))
+                        .map(|marker|(task,marker)))
+                    .max_by(|(a,_),(b,_)|string(a,"createdAt").cmp(string(b,"createdAt")))
+                    .map(|(_,marker)|marker).unwrap_or(Value::Null);
+            }
+            document["taskId"]=json!(id);
+            document["predecessorOutputs"]=Value::Object(predecessor_outputs);
+            document["instructionInput"]=json!("Validate this node against the latest predecessor outputs. Re-render or update its artifact if the changed evidence makes the existing result invalid.");
+            document["projectRerun"]=json!({"requestId":source_request.get("requestId"),"originalTaskId":original_id,"revisionKind":"revalidate","beforeRunHead":source_request.get("beforeRunHead")});
+            document["instruction"]=json!("Revalidate the original DAG node against current predecessorOutputs. Preserve the current Run directory and stage contract. Update or rerender the node output if required; write a new structured result to outputPath. Do not inherit publication authorization.");
+            let old=Path::new(string(&original["output"],"path"));
+            let results_dir=old.parent().ok_or("Original DAG output path has no parent")?;
+            let run_dir=results_dir.parent().ok_or("Original DAG output path has no Run directory")?;
+            document["runPath"]=json!(run_dir);
+            let result_path=results_dir.join(format!("{id}.json"));
+            document["outputPath"]=json!(result_path);
+            (document.to_string(),json!({"kind":"file","path":result_path}),original.get("dagNode").cloned().unwrap_or(Value::Null))
+        } else {
+            (input,original.get("output").filter(|v|!v.is_null()).cloned().unwrap_or_else(||json!({"kind":"task_pr"})),Value::Null)
+        };
         let mut fields=json!({
             "jobId":job.get("id"),"id":id,"title":title,
             "kind":"work","parentTaskId":original_id,"agentName":original.get("agentName"),
@@ -218,7 +289,7 @@ pub fn reconcile_dependency_revision_facts(
             "dependencies":deps,
             "capabilities":original.get("capabilities"),"workerRequirements":original.get("workerRequirements"),
             "adapter":original.get("adapter"),
-            "output":original.get("output").filter(|v|!v.is_null()).unwrap_or(&json!({"kind":"task_pr"})),
+            "output":output,
             "input":input,
             "revision":{"kind":mode,"originalTaskId":original_id,
                 "requestIds":request_ids,"reviewTaskId":ancestor_review,
@@ -229,6 +300,20 @@ pub fn reconcile_dependency_revision_facts(
             "result":null,"error":null,"timeoutMs":original.get("timeoutMs"),
             "createdAt":now,"updatedAt":now,"continuation":null,"continuationDeliveredAt":null,
         });
+        let prior=latest_direct_revision(job,&original).unwrap_or_else(||original.clone());
+        crate::native_codex_thread::inherit_revision_thread(&prior,&mut fields)?;
+        if project_dag {
+            fields["dagNode"]=dag_node; fields["dagNode"]["revision"]=json!(true);
+            let document:Value=serde_json::from_str(string(&fields,"input")).map_err(|e|e.to_string())?;
+            let request_id=document.pointer("/projectRerun/requestId").and_then(Value::as_str)
+                .ok_or("Project dependency revision missing originating request")?;
+            if job.pointer(&format!("/projectRerunRequests/{request_id}")).is_none(){
+                return Err("Project dependency revision missing durable originating request".into());
+            }
+            fields["revision"]["projectRunId"]=job["id"].clone();
+            fields["revision"]["requestId"]=json!(request_id);
+            for key in ["reviewers","gitDeliveryRequired"] {if let Some(value)=original.get(key){fields[key]=value.clone();}}
+        }
         // The original JS object spread omits `undefined` optional metadata.
         // Null is a distinct durable field: a missing projectName/timeoutMs or
         // workerRequirements must not be invented by serde_json::json!.
@@ -286,4 +371,36 @@ pub fn reconcile_dependency_revisions(
         Ok(job)
     })?;
     Ok(created)
+}
+
+#[cfg(test)]
+mod project_dag_rerun_tests{
+    use super::*;
+    use std::time::{SystemTime,UNIX_EPOCH};
+    #[test]
+    fn opted_in_dag_edges_derive_revalidation_without_original_task_edits(){
+        let root=std::env::temp_dir().join(format!("project-rerun-vector-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let run=root.join("runs/one"); let results=run.join(".dag-node-results"); std::fs::create_dir_all(&results).unwrap();
+        std::fs::write(root.join("project.run.json"),r#"{"schemaVersion":1,"rerunEnabled":true}"#).unwrap();
+        let graph="flowchart LR\nsource[agent:source] --> editor[agent:editor]\nsource --> sibling[agent:sibling]\neditor --> finish[agent:finish]\nsibling --> finish";
+        let sha=crate::dag_task_runtime::graph_sha(graph);
+        let mut original=Vec::new();
+        for (id,node,deps) in [("2","source",vec![]),("3","editor",vec!["2"]),("4","sibling",vec!["2"]),("5","finish",vec!["3","4"])]{
+            let path=results.join(format!("{id}.json"));std::fs::write(&path,r#"{"status":"COMPLETED","output":{"ok":true},"artifacts":[]}"#).unwrap();
+            let mut task=json!({"id":id,"kind":"work","agentName":node,"state":"SUCCEEDED","attempt":1,"createdAt":"2026-01-01T00:00:00Z","dependencies":deps,"input":json!({"source":"relay-dag-task","nodeId":node,"taskId":id,"outputPath":path}).to_string(),"output":{"kind":"file","path":path},"dagNode":{"parentTaskId":"1","nodeId":node,"graphHash":sha,"executor":"script"}});
+            task["result"]=json!({"data":{"status":"COMPLETED"}}); original.push(task);
+        }
+        let revised_path=results.join("6.json");std::fs::write(&revised_path,r#"{"status":"COMPLETED","output":{"new":true},"artifacts":[]}"#).unwrap();
+        let mut job=json!({"id":"job","repository":"fixture","state":"ACTIVE","projectRoot":root,"projectRerunRequests":{"r1":{"originalTaskId":"3","revisionTaskId":"6"}},"graphStartContext":{"projectRoot":root},"tasks":[{"id":"1","title":"Coordinator","state":"SUCCEEDED","agentGraph":graph,"result":{"data":{"dag":{"version":1,"graphHash":sha},"nodes":{"source":"2","editor":"3","sibling":"4","finish":"5"}}},"output":{"kind":"file","path":run.join("receipt.json")}}]});
+        job["tasks"].as_array_mut().unwrap().extend(original.clone());
+        job["tasks"].as_array_mut().unwrap().push(json!({"id":"6","state":"SUCCEEDED","createdAt":"2026-01-02T00:00:00Z","revision":{"kind":"rerun","originalTaskId":"3","dependencyVector":{"2":"2:1"}},"input":json!({"source":"relay-dag-task","nodeId":"editor","projectRerun":{"requestId":"r1","originalTaskId":"3","revisionKind":"rerun"}}).to_string(),"output":{"kind":"file","path":revised_path},"dagNode":{"parentTaskId":"1","nodeId":"editor","graphHash":sha,"executor":"script"}}));
+        let before=job["tasks"][4].clone();
+        let policies=policy_deps(&job,&job["tasks"][4]).unwrap();assert_eq!(policies,vec!["3","4"]);
+        let prior=prior_vector(&job,&job["tasks"][4]).unwrap();let current=effective_dependency_vector(&job,&job["tasks"][4]).unwrap();assert_ne!(prior,current);
+        let graph_dir=Path::new(env!("CARGO_MANIFEST_DIR")).join("../workflow");
+        let created=reconcile_dependency_revision_facts(&graph_dir,&mut job,&["7".into()]).unwrap();
+        assert_eq!(created,vec!["7"]);assert_eq!(job["tasks"][4],before);
+        assert_eq!(job["tasks"][6]["revision"]["originalTaskId"],"5");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

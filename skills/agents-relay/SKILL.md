@@ -146,6 +146,16 @@ Final Review.
 
 For Project runs, creation atomically persists a DRAFT Job and numeric Coordinator Task ID; reuse returned `taskId` for activation and caller Run bindings. DAG identity is `parentTaskId`/`nodeId`/`graphHash`. Normal activation queues; `--foreground` runs immediately and prints events, retaining durable state on interruption. `neo project run` binds and resumes the same Job. Reject legacy shortcut flags/modes. Final Review (`--review`/`--no-review`) and local merge (`--auto-merge`/`--no-auto-merge`) remain independent Job policies.
 
+For an opted-in private Project Run, Neo alone may request a node rerun through
+the native internal caller `agents-relay project rerun --id JOB --repo REPO
+--from NODE --request-id ID [--input TEXT] [--dry-run]`. Opt in with
+`project.run.json` `rerunEnabled: true`; the request appends a Revision Task to
+the same Job and canonical Run, under the original Coordinator and DAG. The
+request ID is bound to the exact repo/job/node/input payload. This operation
+requires a settled completed run with review and merge/publication policy
+disabled. Workers inspect current Run files and Git changes; historical artifact
+fingerprints are not rerun eligibility gates. Do not use it as a general Job reopen or Task revision command.
+
 ## 3. Verify, review, and recover
 
 Inspect Tasks with the version-matched native Rust CLI. Final Review: `agents-relay review job --repo LOCAL_ROOT_NAME --id JOB_ID`. Reviewer routing follows normal Router/Graph behavior and verified Task execution provenance. Agent review: `agents-relay review run --prompt-file PATH --project-path DIR` (standalone context only; never `job.projectPath`).

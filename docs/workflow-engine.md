@@ -5,6 +5,7 @@
 - `rust/src/workflow/graph_v2_parser.rs`, `graph_v2.rs`: syntax and evaluation.
 - `rust/src/workflow/contracts.rs`, `conditions.rs`, `effects.rs`, `dispatcher.rs`, `durable_transition.rs`: registered facts, guards, actions and durable application.
 - `workflow/job-lifecycle.mmd`, `task-lifecycle.mmd`, `review-lifecycle.mmd`, `planner-orchestration.mmd`, `revision-lifecycle.mmd`: inspect the relevant actual graph for policy; use `workflow/` for the full current inventory.
+- `workflow/job-lifecycle.mmd` owns the sole `COMPLETED → ACTIVE` exception: `project.rerun` guarded by eligible Project Run and explicit user authorization, atomically paired with creation of the selected node's Revision Task. It does not authorize a general Job reopen.
 - SQLite is the state authority; event ingress wakes reconciliation and carries correlated evidence. Launch/process exit/preview is not completion. Local merge and optional remote publication are separate.
 - Task dependency flow and semantic parent ownership are independent. Declared Project DAG runs use a Coordinator and ordinary durable Agent children; no separate retry engine. Ordinary Jobs do not require a Coordinator.
 

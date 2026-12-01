@@ -164,6 +164,16 @@ where
     let environment = json!(std::env::vars().collect::<std::collections::HashMap<_,_>>());
     let event_runtime = crate::events_bus_runtime::resolve_events_bus_runtime(&environment)?;
     let reviewers = crate::task_reviewers::effective(task, &selected["metadata"])?;
+    let task_instructions = if task.get("dagNode").is_some_and(Value::is_object) {
+        serde_json::from_str::<Value>(text(task,"input")).ok()
+            .filter(|value|value.get("projectRerun").is_some_and(Value::is_object))
+            .map(|value|format!(
+                "Project Run DAG revision. Explicit user instruction: {}\nCurrent Run directory: {}\nCurrent predecessor outputs: {}\nWrite the structured result to: {}\nUse the persisted revision input from Relay as the execution source of truth.",
+                value.get("instructionInput").and_then(Value::as_str).unwrap_or(""),
+                value.get("runPath").and_then(Value::as_str).unwrap_or(""),
+                value.get("predecessorOutputs").unwrap_or(&Value::Null),
+                value.get("outputPath").and_then(Value::as_str).unwrap_or("")))
+    } else { None };
     let mut runtime_policy = policy.system;
     if !reviewers.is_empty() {
         runtime_policy.push_str(&format!(
@@ -184,6 +194,7 @@ where
         "trustedRuntimePolicy":runtime_policy,
         "startupContracts":policy.provenance,
         "taskTitle":task["title"],
+        "taskInstructions":task_instructions,
         "dagNode":task.get("dagNode"),"gitDeliveryRequired":task["gitDeliveryRequired"],
         "repository":job["repository"],
         "interactiveReviewEnabled":crate::interactive_review_policy::enabled(job,task),

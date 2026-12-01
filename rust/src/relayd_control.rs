@@ -263,6 +263,29 @@ pub fn workspace_control<B:WorkspaceControlBackend>(
     let job=backend.load_job(&job_id)?;
     let graph=backend.graph_directory().to_path_buf();
     match command{
+        "project.rerun"=>{
+            let repo=required(body,"repository","project.rerun")?;
+            let node=required(body,"nodeId","project.rerun")?;
+            let request_id=required(body,"requestId","project.rerun")?;
+            let input=body.get("input").and_then(Value::as_str).unwrap_or("");
+            let project=backend.repository_path(repo).ok_or("Project rerun repository is not authorized")?;
+            let dry=body.get("dryRun")==Some(&Value::Bool(true));
+            if dry {
+                return crate::project_dag_rerun::prepare(&graph,&job,repo,Path::new(&project),node,request_id,input,true,None);
+            }
+            let allocation_key=format!("project-rerun:{}:{request_id}",job_id);
+            let reserved=crate::job_task_id_sequence::allocate_entity_id(
+                backend.store_directory(),repo,"task",Some(&allocation_key),&HashSet::new())?;
+            let stored=backend.mutate_job(&job_id,&|fresh|{
+                let result=crate::project_dag_rerun::prepare(&graph,fresh,repo,
+                    Path::new(&project),node,request_id,input,false,Some(&reserved))?;
+                if let Some(candidate)=result.get("job") { *fresh=candidate.clone(); }
+                Ok(())
+            })?;
+            backend.wake(&job_id,"control.project.rerun")?;
+            crate::project_dag_rerun::prepare(&graph,&stored,repo,Path::new(&project),
+                node,request_id,input,false,Some(&reserved))
+        },
         "job.pause"|"job.resume"=>{
             let pause=command=="job.pause";
             let snapshot=backend.mutate_job(&job_id,&|current|{

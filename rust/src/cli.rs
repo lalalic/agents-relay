@@ -313,6 +313,17 @@ pub fn run_job_command<P:CliRuntimePort>(
     }
     control_response(port,args,&job_update_request(args,&job,stdin)?)
 }
+/// Narrow internal Neo caller for a declared Project Run node rerun. This is
+/// intentionally not exposed as `task revise` or a general Job reopen API.
+fn project_rerun_request(args:&[String],stdin:Option<&str>)->Result<Value,String>{
+    let id=required(args,"--id","project rerun")?;
+    let repo=required(args,"--repo","project rerun")?;
+    let node=required(args,"--from","project rerun")?;
+    let request_id=required(args,"--request-id","project rerun")?;
+    let input=text(args,"--input","--input-file",stdin)?;
+    Ok(json!({"command":"project.rerun","jobId":id,"repository":repo,
+        "nodeId":node,"requestId":request_id,"input":input,"dryRun":has_arg(args,"--dry-run")}))
+}
 pub fn task_update_request(
     args:&[String],job:&Value,task:&Value,stdin:Option<&str>,
 )->Result<Value,String>{
@@ -662,6 +673,10 @@ pub fn run_cli<P:CliRuntimePort>(
         "job"=>run_job_command(port,
             args.first().map(String::as_str).unwrap_or(""),
             &args[args.len().min(1)..],stdin),
+        "project" if args.first().is_some_and(|a|a=="rerun")=>{
+            let flags=&args[1..];
+            control_response(port,flags,&project_rerun_request(flags,stdin)?)
+        },
         "task"=>run_task_command(port,
             args.first().map(String::as_str).unwrap_or(""),
             &args[args.len().min(1)..],stdin),

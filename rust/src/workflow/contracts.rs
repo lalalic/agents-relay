@@ -20,6 +20,7 @@ pub const WORKFLOW_EVENT_NAMES: &[&str] = &[
     "effect.deliverLocalMerge.failed",
     "pr.closed",
     "pr.merged",
+    "project.rerun",
     "queue",
     "plan.requested",
     "pause",
@@ -67,6 +68,8 @@ pub const WORKFLOW_FACT_NAMES: &[&str] = &[
     "mergeCapable",
     "platformFallbackSafe",
     "noStartFallbackAllowed",
+    "projectDagRerunEligible",
+    "userProjectRerunAuthorized",
 ];
 pub const WORKFLOW_MUTATION_NAMES: &[&str] = &[
     "mutation.clearError",
@@ -78,6 +81,7 @@ pub const WORKFLOW_MUTATION_NAMES: &[&str] = &[
     "mutation.preparePlatformFallback",
     "mutation.prepareNoStartFallback",
     "mutation.quarantinePlatformFailure",
+    "projectRerun.createRevisionTask",
 ];
 pub const WORKFLOW_EFFECT_NAMES: &[&str] = &[
     "effect.launchTask",

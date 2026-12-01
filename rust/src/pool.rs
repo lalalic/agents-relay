@@ -83,6 +83,10 @@ pub fn needs_lifecycle_reconciliation(
 )->Result<bool,String>{
     let tasks=rows(job,"tasks");
     let plans=rows(job,"plans");
+    if field(job,"state")=="ACTIVE"
+        &&!crate::runtime_status::project_rerun_descendants_settled(job){
+        return Ok(true);
+    }
     if job.get("pause").is_some_and(|v|!v.is_null()){
         return Ok(tasks.iter().any(|t|t.get("pausedExecution")
             .is_some_and(|v|!v.is_null()))

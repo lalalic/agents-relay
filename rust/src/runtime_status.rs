@@ -102,6 +102,45 @@ pub fn implementation_tasks(job: &Value) -> Vec<Value> {
 pub fn implementation_complete(job: &Value) -> bool {
     let tasks = implementation_tasks(job);
     !tasks.is_empty() && tasks.iter().all(|task| text(task, "state") == "SUCCEEDED")
+        && project_rerun_descendants_settled(job)
+}
+
+/// A reopened Project Job is complete only after the selected revision and
+/// every reachable node have current successful dependency evidence.
+pub(crate) fn project_rerun_descendants_settled(job:&Value)->bool{
+    let Some(requests)=job.get("projectRerunRequests").and_then(Value::as_object) else{return true;};
+    if requests.is_empty(){return true;}
+    let rows=task_rows(job);
+    let Some(parent)=rows.iter().copied().find(|task|is_coordinator(task)) else{return false;};
+    let Some(nodes)=parent.pointer("/result/data/nodes").and_then(Value::as_object) else{return false;};
+    let Ok(graph)=crate::agent_graph::parse_agent_graph(text(parent,"agentGraph")) else{return false;};
+    let mut affected=HashSet::new();
+    for (request_id, request) in requests {
+        let Some(revision)=rows.iter().copied().find(|task|task.get("id")==request.get("revisionTaskId")) else{return false;};
+        if text(revision,"state")!="SUCCEEDED"
+            || revision.pointer("/revision/projectRunId")!=job.get("id")
+            || revision.pointer("/revision/requestId").and_then(Value::as_str)!=Some(request_id.as_str()) {return false;}
+        let Some(from)=request.get("nodeId").and_then(Value::as_str) else{return false;};
+        if nodes.get(from)!=request.get("originalTaskId"){return false;}
+        affected.insert(from.to_owned());
+    }
+    loop{
+        let old=affected.len();
+        for (a,b) in &graph.edges{if affected.contains(a){affected.insert(b.clone());}}
+        if affected.len()==old{break;}
+    }
+    for node in affected{
+        let Some(original)=nodes.get(&node).and_then(Value::as_str) else{return false;};
+        let Some(candidate)=rows.iter().copied().filter(|task|
+            task.pointer("/revision/originalTaskId").and_then(Value::as_str)==Some(original)
+                && text(task,"state")!="CANCELLED")
+            .max_by(|a,b|text(a,"createdAt").cmp(text(b,"createdAt"))
+                .then_with(||text(a,"id").parse::<u64>().unwrap_or(0).cmp(&text(b,"id").parse::<u64>().unwrap_or(0)))) else{return false;};
+        if text(candidate,"state")!="SUCCEEDED"
+            ||candidate.pointer("/revision/projectRunId")!=job.get("id")
+            ||!crate::dependency_revision_execution::dependency_revision_still_current(job,candidate){return false;}
+    }
+    true
 }
 
 pub fn derive_job_runtime_status(job: &Value, _pr_state: &str) -> &'static str {

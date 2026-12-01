@@ -222,7 +222,7 @@ pub fn apply_task_graph_target(
 // manufacture a start; draft cancellation has no elapsed execution.
 fn record_job_execution_transition(job: &mut Value, target: &str, timestamp: &str) {
     let source = text(job, "state");
-    if source == "DRAFT" && target == "ACTIVE" {
+    if matches!(source, "DRAFT" | "COMPLETED") && target == "ACTIVE" {
         set(job, "executionStartedAt", json!(timestamp));
         erase(job, "executionEndedAt");
     } else if source == "ACTIVE" && matches!(target, "COMPLETED" | "CANCELLED") {

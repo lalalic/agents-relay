@@ -66,7 +66,13 @@ fn capture_file_receipt(job:&Value,task:&Value)->Result<Value,String>{
             artifacts.push(json!({"path":canonical,"sha256":sha256_file(&canonical)?}));
         }
     }
-    Ok(json!({"resultPath":output,"resultSha256":result_sha256,"artifacts":artifacts}))
+    let run_head=std::process::Command::new("git").arg("-C").arg(output.parent().and_then(Path::parent).unwrap_or(&project))
+        .args(["rev-parse","HEAD"]).output().ok()
+        .filter(|result|result.status.success())
+        .map(|result|String::from_utf8_lossy(&result.stdout).trim().to_string())
+        .filter(|value|!value.is_empty());
+    Ok(json!({"resultPath":output,"resultSha256":result_sha256,"artifacts":artifacts,
+        "runHead":run_head}))
 }
 
 /// Validate the structural result, real stage contract, and artifact existence.
@@ -99,7 +105,9 @@ pub fn validate_dag_precompletion(job:&Value,task:&Value,interpreter:&Path)->Res
 /// artifact cannot be completed with the stale validation receipt.
 pub fn verify_dag_precompletion_receipt(job:&Value,task:&Value,receipt:&Value)->Result<(),String>{
     let fresh=capture_file_receipt(job,task)?;
-    if fresh!=*receipt{
+    if fresh.get("resultPath")!=receipt.get("resultPath")
+        ||fresh.get("resultSha256")!=receipt.get("resultSha256")
+        ||fresh.get("artifacts")!=receipt.get("artifacts"){
         return Err("DAG_PRECOMPLETION_STALE: result or artifact changed after validation; repair and retry in this execution".into());
     }
     Ok(())

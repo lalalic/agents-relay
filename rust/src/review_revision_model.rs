@@ -243,13 +243,9 @@ fn record_revision_request_inner(
         }
         // The completed Task remains immutable. Its targeted Revision is a
         // new execution generation of the SAME Codex conversation.
-        if field(&owner,"adapter")=="codex"{
-            let id=field(&owner,"threadId");
-            if crate::native_codex_thread::valid_thread_id(id){
-                value["threadId"]=json!(id);
-                if let Some(binding)=owner.get("threadRoute"){value["threadRoute"]=binding.clone();}
-            }
-        }
+        let prior=arr(job,"tasks").iter().filter(|t|t.pointer("/revision/originalTaskId")==owner.get("id") && field(t,"state")=="SUCCEEDED")
+            .max_by(|a,b|field(a,"createdAt").cmp(field(b,"createdAt")).then_with(||field(a,"id").cmp(field(b,"id")))).unwrap_or(&owner);
+        crate::native_codex_thread::inherit_revision_thread(prior,&mut value)?;
         let child = create_task_entity(graph_dir, job, &value, true, &now)?;
         job["tasks"]
             .as_array_mut()

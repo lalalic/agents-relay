@@ -343,6 +343,7 @@ pub mod native_host_review_ingress;
 pub mod native_script_planner;
 pub mod cli_prompt;
 pub mod dag_task_runtime;
+pub mod project_dag_rerun;
 pub mod troubleshooter;
 pub mod interactive_invocation;
 pub mod interactive_invocation_ports;

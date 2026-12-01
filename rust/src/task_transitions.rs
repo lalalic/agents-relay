@@ -64,7 +64,7 @@ pub fn completion_gate_satisfied(job: &Value) -> bool {
     } else {
         plan_satisfied || legacy_satisfied || final_review_satisfied
     };
-    acceptance && !implementation.is_empty()
+    acceptance && runtime_status::project_rerun_descendants_settled(job) && !implementation.is_empty()
         && implementation
             .iter()
             .all(|task| task["state"] == "SUCCEEDED")

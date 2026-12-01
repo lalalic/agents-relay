@@ -37,6 +37,7 @@ pub const LIFECYCLE_CONDITION_NAMES: &[&str] = &[
     "mergeCapable",
     "localCompletionAllowed",
     "localMergeReady",
+    "projectDagRerunEligible",
 ];
 pub fn lifecycle_conditions() -> Result<ConditionRegistry, String> {
     ConditionRegistry::new(
@@ -68,6 +69,8 @@ fn guard(name: &str) -> Guard {
                 && (!bool_fact(facts, "localMergeRequired")
                     || bool_fact(facts, "localMergeSucceeded"))
         }
+        "projectDagRerunEligible" => bool_fact(facts,"projectDagRerunEligible")
+            && bool_fact(facts,"userProjectRerunAuthorized"),
         "localMergeReady" => [
             "jobActive",
             "autoMergeEnabled",
@@ -138,6 +141,7 @@ pub fn job_lifecycle_v2(directory: &Path) -> Result<GraphRuntime, String> {
         "mergeCapable",
         "localCompletionAllowed",
         "localMergeReady",
+        "projectDagRerunEligible",
     ];
     load("job-lifecycle", JOB_STATES, &names, directory)
 }
