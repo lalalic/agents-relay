@@ -49,6 +49,53 @@ fn transition(
         other=>other,
     }
 }
+/// Stage one recovery instruction for the next fenced claim. Never rewrite
+/// Task input or reuse instructions from an earlier execution.
+fn stage_recovery(task:&mut Value,original:&Value,request:&Value,source:&str,now:&str)->Result<(),String>{
+    let input=match request.get("continuationInput"){
+        None|Some(Value::Null)=>None,
+        Some(Value::String(s)) if !s.trim().is_empty()&&s.len()<=16384=>Some(s.as_str()),
+        _=>return Err("Recovery input must be nonempty text of at most 16384 bytes".into()),
+    };
+    let previous=original["executionHistory"].as_array().and_then(|h|h.last());
+    let reason=original["failureReason"].as_str().filter(|s|!s.is_empty())
+        .or_else(||original["error"].as_str()).unwrap_or("Previous execution interrupted");
+    let mut recovery=json!({"source":source,"requestedAt":now,
+        "previousAttempt":original["attempt"],"previousExecutionId":previous.and_then(|v|v.get("id")),
+        "failureReason":reason.chars().take(2000).collect::<String>()});
+    if let Some(input)=input{recovery["input"]=json!(input);}
+    if source=="agent"{
+        recovery["recoveryTaskId"]=request["recoveryTaskId"].clone();
+        if let Some(d)=request.get("recoveryDiagnosis").filter(|v|!v.is_null()){
+            recovery["diagnosis"]=d.clone();
+        }
+    }
+    task["pendingRecovery"]=recovery;
+    Ok(())
+}
+
+/// Atomically consume the pending instruction into the new execution history.
+pub fn claim_recovery(task:&mut Value,entry:&mut Value){
+    let staged=task.as_object_mut().and_then(|o|o.remove("pendingRecovery"));
+    if let Some(recovery)=staged.filter(Value::is_object){entry["recovery"]=recovery;}
+    else if let Some(previous)=task["executionHistory"].as_array().and_then(|h|h.last()){
+        let reason=task["failureReason"].as_str().or_else(||task["error"].as_str()).unwrap_or("Previous execution interrupted");
+        entry["recovery"]=json!({"source":"automatic","previousAttempt":previous["attempt"],
+            "previousExecutionId":previous["id"],"failureReason":reason.chars().take(2000).collect::<String>()});
+        // Infrastructure fallback creates another execution ID within the
+        // SAME logical attempt. Preserve its direction until that attempt
+        // ends, but never inherit it on an ordinary later retry.
+        if previous["attempt"]==entry["attempt"]{
+            if let Some(prior)=previous.get("recovery").filter(|v|v.is_object()){
+                for key in ["input","diagnosis","recoveryTaskId"]{
+                    if let Some(value)=prior.get(key){entry["recovery"][key]=value.clone();}
+                }
+                entry["recovery"]["source"]=prior["source"].clone();
+            }
+        }
+    }
+}
+
 pub fn apply_task_retry_action(
     directory:&Path,task:&mut Value,extend_budget:bool,now:&str
 )->Result<(),String> {
@@ -309,6 +356,7 @@ pub fn dispatch_task_action_snapshot(
         TASK_RETRY_ACTION=>{
             let task=find_task_mut(&mut updated,task_id).expect("task from original");
             apply_task_retry_action(directory,task,true,&current)?;
+            stage_recovery(task,original,request,"operator",&current)?;
             retire_episode_resolution(task,"Superseded by manual retry",&current);
             // An explicit operator retry starts a fresh routing cycle.
             // Automatic recovery still honors its current route exclusions.
@@ -361,6 +409,7 @@ pub fn dispatch_task_action_snapshot(
             }
             let task=find_task_mut(&mut updated,task_id).expect("task from original");
             apply_task_retry_action(directory,task,true,&current)?;
+            stage_recovery(task,original,request,"agent",&current)?;
             record_recovery_routing(task,request,&current)?;
             let mut resolution=materialize_resolution(&proposal,&json!("troubleshooter"),&current);
             resolution["state"]=json!("resolved");

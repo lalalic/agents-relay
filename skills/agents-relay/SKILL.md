@@ -152,7 +152,7 @@ Inspect Tasks with the version-matched native Rust CLI. Final Review: `agents-re
 
 Process exit or Preview receipt is not completion. Emit `task.started`, optional `task.progress`, and one correlated `task.completed` or `task.failed` through `events-bus`; never `task.blocked`. Verified reviewer findings use `task.completed` with `data.verdict: changes-required`, `data.head_sha` and actionable findings; unverifiable reviews fail. See `contracts/event-contract.md` and `contracts/worker-self-review.md`.
 
-**Diagnose before retrying** failed Tasks; inspect events and `contracts/task-recovery-flows.md` (external prerequisites: `contracts/blocker-job-recovery.md`). Use the version-matched native Rust CLI for `task recover --task-id ORIGINAL --recovery-task-id TROUBLESHOOTER` or verified human-only `task escalate`; a stale receipt is not resolution.
+**Diagnose before retrying** failed Tasks; inspect events and `contracts/task-recovery-flows.md` (external prerequisites: `contracts/blocker-job-recovery.md`). Use the version-matched native Rust CLI for `task recover --task-id ORIGINAL --recovery-task-id TROUBLESHOOTER` or verified human-only `task escalate`; a stale receipt is not resolution. For operator retry or agent recovery, optionally pass `--input TEXT` or `--input-file PATH|-` to supply continuation instructions for the next execution without editing the original Task input.
 
 ## 4. Configured escalation and host-owned Interactive Review
 

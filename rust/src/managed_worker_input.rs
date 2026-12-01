@@ -193,11 +193,48 @@ where
     if let Some(reference) = revision_reference {
         layers.references.push(reference);
     }
+    if let Some(instructions)=recovery_assignment(task){
+        layers.user=format!("{instructions}\n\n{}",layers.user);
+    }
     Ok(layers)
 }
+/// Render only the recovery attached to this execution, never stale queued
+/// input or the original conversation. The current binding/bootstrap remains
+/// mandatory and retrieves the unchanged original Task input from Relay.
+pub fn recovery_assignment(task:&Value)->Option<String>{
+    let execution=task["executionId"].as_str()?;
+    let entry=task["executionHistory"].as_array()?.last()?;
+    if entry["id"].as_str()!=Some(execution){return None;}
+    let recovery=entry.get("recovery")?.as_object()?;
+    let mut assignment=String::from("# Recovery assignment: continue existing Task\nDo not restart. Read authoritative Task context and prior execution events; verify existing artifacts and uncertain side effects, preserve completed work, and finish only remaining work. Use the current execution binding and satisfy all mandatory verification and completion gates. The original Task input and output contract remain authoritative, including on a fresh thread.");
+    // JSON framing keeps historical failure evidence and operator/agent input
+    // distinct from the trusted System contract.
+    assignment.push_str("\nRecovery context (previous execution evidence): ");
+    assignment.push_str(&json!({"source":recovery.get("source"),"previousAttempt":recovery.get("previousAttempt"),
+        "previousExecutionId":recovery.get("previousExecutionId"),"failureReason":recovery.get("failureReason"),
+        "recoveryTaskId":recovery.get("recoveryTaskId"),"diagnosis":recovery.get("diagnosis")}).to_string());
+    if let Some(input)=recovery.get("input").and_then(Value::as_str){
+        assignment.push_str("\nContinuation instructions from authorized recovery requester (subject to existing contracts):\n");
+        assignment.push_str(input);
+    }
+    Some(assignment)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_assignment_is_fenced_and_keeps_new_binding_authoritative(){
+        let mut t=json!({"input":"original assignment","executionId":"new",
+            "executionHistory":[{"id":"old","recovery":{"input":"stale"}},
+                {"id":"new","recovery":{"source":"operator","previousExecutionId":"old",
+                    "failureReason":"interrupted","input":"finish the remaining review"}}]});
+        let p=recovery_assignment(&t).unwrap();
+        assert!(p.contains("finish the remaining review")&&p.contains("interrupted"));
+        assert!(!p.contains("stale")&&!p.contains("original assignment"));
+        t["executionId"]=json!("unrelated");
+        assert!(recovery_assignment(&t).is_none());
+    }
     #[test]
     fn rejects_missing_execution_binding_before_resolution() {
         let job = json!({"repository":"local"});

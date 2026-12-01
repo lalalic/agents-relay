@@ -512,8 +512,14 @@ pub fn run_task_command<P:CliRuntimePort>(
             args,&job,selected.expect("checked"),stdin)?);
     }
     if matches!(action,"retry"|"cancel"){
-        return port.task_command(args,&json!({
-            "jobId":id,"taskId":task_id,"action":action}));
+        let mut request=json!({"jobId":id,"taskId":task_id,"action":action});
+        if action=="retry"{
+            let input=text(args,"--input","--input-file",stdin)?;
+            if has_arg(args,"--input")||has_arg(args,"--input-file"){
+                request["continuationInput"]=json!(input);
+            }
+        }
+        return port.task_command(args,&request);
     }
     let request=match action{
         "comment"=>json!({"command":"task.comment","jobId":id,
@@ -527,10 +533,16 @@ pub fn run_task_command<P:CliRuntimePort>(
                 "reason":text(args,"--reason","--reason-file",stdin)?}}),
         "supersede"=>json!({"command":"task.supersede","jobId":id,
             "taskId":task_id,"reason":required(args,"--reason","supersede")?}),
-        "recover"=>json!({"command":"task.recover","jobId":id,
-            "taskId":task_id,
-            "recoveryTaskId":required(args,"--recovery-task-id","recover")?,
-            "recoveryDiagnosis":recovery_diagnosis_from_args(args)?}),
+        "recover"=>{
+            let mut request=json!({"command":"task.recover","jobId":id,
+                "taskId":task_id,
+                "recoveryTaskId":required(args,"--recovery-task-id","recover")?,
+                "recoveryDiagnosis":recovery_diagnosis_from_args(args)?});
+            if has_arg(args,"--input")||has_arg(args,"--input-file"){
+                request["continuationInput"]=json!(text(args,"--input","--input-file",stdin)?);
+            }
+            request
+        },
         "unblock"=>{
             let original=selected.ok_or("Unblock Task missing from Job")?;
             let requested=task_unblock_request(args,original)?;

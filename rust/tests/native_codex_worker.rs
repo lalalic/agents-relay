@@ -719,3 +719,39 @@ fi
     assert_eq!(failure, "rate limit exceeded");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn recovered_model_worker_delivers_new_assignment_and_binding_on_both_thread_routes(){
+    use agents_relay_rust2::native_codex_thread::{build_codex_turn_args,compatible_thread,recovery_prompt,thread_route};
+    let root=fixture();let db=root.join("relay.sqlite");
+    let mut record=job(&root);
+    let route=json!({"provider":"neo-local","model":"neo","profile":"neo"});
+    let thread="11111111-2222-4333-8444-555555555555";
+    let task=&mut record["tasks"][0];
+    task["routing"]=route.clone();
+    task["threadId"]=json!(thread);
+    task["threadRoute"]=thread_route(&route);
+    task["attempt"]=json!(2);
+    task["executionId"]=json!("new-execution");
+    task["executionHistory"]=json!([{"id":"old-execution","attempt":1},
+       {"id":"new-execution","attempt":2,"recovery":{"source":"operator","input":"Continue from existing cut",
+       "previousExecutionId":"old-execution","failureReason":"review interrupted"}}]);
+    let store=SQLiteRelayStore::open(&db,Some("9001")).unwrap();
+    store.save_job(&record).unwrap();store.close().unwrap();
+    let task=&record["tasks"][0];
+    let layers=native_codex_managed_prompt(&db,&record,task,&root,&WorkerContextRoots::isolated(&root)).unwrap();
+    assert!(layers.user.contains("Continue from existing cut"));
+    assert!(layers.user.contains("job/9001/task/9002/execution/new-execution"));
+    assert!(!layers.user.contains("Test-only Worker prompt; do not modify any source"));
+    for r in [route.clone(),json!({"provider":"neo-local","model":"another-model","profile":"neo"})]{
+        let resume=compatible_thread(task,&r);
+        let mut current=layers.clone();current.user=recovery_prompt(task,&r,&root,&layers.user);
+        let args=build_codex_turn_args(&r,root.to_str().unwrap(),resume,&current).unwrap();
+        let prompt=args.last().unwrap();
+        assert!(prompt.contains("Continue from existing cut"));
+        assert!(prompt.contains("job/9001/task/9002/execution/new-execution"));
+        assert!(prompt.contains("# Test-only real Agent contract"));
+        assert_eq!(args.iter().any(|a|a=="resume"),resume.is_some());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
