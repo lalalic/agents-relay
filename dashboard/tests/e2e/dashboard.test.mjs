@@ -218,6 +218,18 @@ test('Real Chrome / native SQLite Dashboard', {timeout:120000},async t=>{
       await badge('92','v1.4.0');
       assert.equal((await dbPublication('92')).latest.version,'1.4.0');
     });
+    await t.test('event history shows failure reason before phase and preserves Details',async()=>{
+      const data={phase:'editor.review.hook',reason:'Mandatory Hook music audition remains UNVERIFIED',evidence:'Opening verified'};
+      history.push({cursor:6,event:{version:1,type:'task.failed',event_id:'event-summary-fixture',timestamp:'2026-11-25T10:04:00Z',source:{id:'job/92/task/editor/execution/fixture-execution'},data}});
+      await jobRow('91').locator('.job-button').click();
+      await jobRow('92').locator('.job-button').click();
+      const item=page.locator('[data-event-id="event-summary-fixture"]');
+      await item.locator('.event-message').waitFor();
+      assert.equal(await item.locator('.event-message').innerText(),data.reason);
+      assert.equal(await item.locator('.event-details').getAttribute('open'),null);
+      await item.locator('summary').click();
+      assert.deepEqual(JSON.parse(await item.locator('.event-data').innerText()),data);
+    });
     await t.test('4 browser refresh and isolated native daemon restart preserve publication',async()=>{
       await page.reload({waitUntil:'domcontentloaded'});await badge('91','v2.8.1');
       await stop();rows=[];await start('a'.repeat(40));

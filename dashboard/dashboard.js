@@ -610,14 +610,17 @@ function eventLabel(type){return ({'task.process.launched':'Process launched','t
 function eventSeverity(event,level){const type=String(event?.type||'').toLowerCase(),eventLevel=String(event?.level||level||'').toLowerCase(),outcome=String(event?.outcome||event?.status||'').toLowerCase();if(eventLevel==='error'||outcome==='failed'||type.endsWith('.failed')||type==='task.failed')return 'error';if(eventLevel==='warn'||outcome==='blocked'||type.endsWith('.blocked')||type==='task.blocked'||type==='review.blocked')return 'warn';return 'normal';}
 function eventMessage(event){
   const data=event.data&&typeof event.data==='object'?event.data:{};
-  const evidence=data.evidence&&typeof data.evidence==='object'?data.evidence:{};
-  let message=String(event.message||'Event received');
-  if(typeof data.phase==='string'&&(!event.message||event.message===event.type))message=data.phase;
-  if(Number.isFinite(evidence.framesRendered)&&Number.isFinite(evidence.framesTotal))
-    message+=' · '+evidence.framesRendered+' / '+evidence.framesTotal+' frames';
-  else if(typeof evidence.render==='string')message+=' · '+evidence.render;
-  if(typeof data.next==='string')message+=' · Next: '+data.next;
-  return message.slice(0,650);
+  const plain=value=>typeof value==='string'?value.trim():'';
+  // Normalized worker events use their type as a placeholder for missing text.
+  const message=plain(event.message);
+  const evidence=data.evidence;
+  let summary=(message!==event.type?message:'')||plain(data.message)||plain(data.reason)||plain(evidence);
+  if(!summary&&evidence&&typeof evidence==='object'&&Object.keys(evidence).length){
+    if(Number.isFinite(evidence.framesRendered)&&Number.isFinite(evidence.framesTotal))
+      summary=evidence.framesRendered+' / '+evidence.framesTotal+' frames';
+    else summary=plain(evidence.render)||JSON.stringify(evidence);
+  }
+  return (summary||plain(data.phase)||message||'Event received').slice(0,650);
 }
 function isSelectedEvent(event,job,taskScope){
   // An unscoped SSE event must never appear in whichever Job happens to be

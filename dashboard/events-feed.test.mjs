@@ -26,12 +26,22 @@ test('unscoped and cross-Job SSE events never enter selected feed',()=>{
   assert.equal(isSelectedEvent({job_id:'721',task_id:'2258'},job,'2259'),false);
 });
 
-test('Editor progress is summarized with phase, real frame counts, and next step',()=>{
-  const message=eventMessage({type:'task.progress',message:'task.progress',
-    data:{phase:'editor-rough-render',evidence:{framesRendered:704,framesTotal:2464},
-      next:'Inspect full MP4'}});
-  assert.match(message,/editor-rough-render/);
-  assert.match(message,/704 \/ 2464 frames/);
-  assert.match(message,/Inspect full MP4/);
-  assert.doesNotMatch(message,/^task.progress$/);
+test('event summary prefers real message, reason, evidence, then phase',()=>{
+  const event={type:'task.failed',message:'task.failed',data:{phase:'editor.review.hook',reason:'Mandatory Hook music audition remains UNVERIFIED',evidence:'Opening verified'}};
+  assert.equal(eventMessage(event),event.data.reason);
+  assert.equal(eventMessage({...event,message:'Worker reported a failure'}),'Worker reported a failure');
+  assert.equal(eventMessage({...event,data:{...event.data,message:'Worker message'}}),'Worker message');
+  assert.equal(eventMessage({...event,data:{...event.data,reason:'  '}}),'Opening verified');
+  assert.equal(eventMessage({...event,data:{phase:event.data.phase}}),event.data.phase);
+  assert.equal(eventMessage({...event,data:{}}),'task.failed');
+  assert.equal(eventMessage({}),'Event received');
+});
+
+test('structured evidence is readable and summaries are bounded',()=>{
+  const event={type:'task.progress',message:'task.progress',data:{phase:'editor-rough-render'}};
+  assert.equal(eventMessage({...event,data:{...event.data,evidence:{framesRendered:704,framesTotal:2464}}}),'704 / 2464 frames');
+  assert.equal(eventMessage({...event,data:{...event.data,evidence:{render:'Rendered draft'}}}),'Rendered draft');
+  assert.equal(eventMessage({...event,data:{...event.data,evidence:{verified:true}}}),'{"verified":true}');
+  assert.equal(eventMessage({...event,data:{...event.data,evidence:{}}}),'editor-rough-render');
+  assert.equal(eventMessage({...event,message:'x'.repeat(700)}).length,650);
 });
