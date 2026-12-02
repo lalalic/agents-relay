@@ -122,7 +122,8 @@
     .task-fold { padding:.32rem 0; border:0; background:transparent; color:var(--muted); font:inherit; text-align:right; cursor:pointer; }
     .task-fold-slot { display:block; }
     .task-row { width:100%; max-width:100%; overflow:hidden; flex:1 1 0; display:flex; align-items:center; gap:.4rem; min-width:0; padding:.32rem .38rem .32rem .25rem; border:0; border-radius:.35rem; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
-    .task-output-link { flex:0 0 auto; font-size:.82rem; margin-inline:.3rem; white-space:nowrap; }
+    .final-status-link { flex:0 0 auto; text-decoration:underline; text-underline-offset:.13em; cursor:pointer; white-space:nowrap; }
+    .task-line > .final-status-link { margin-right:.38rem; }
     .task-row[aria-current="true"] { background:var(--accent2); }
     .task-row .badge { flex:0 0 auto; }
     .task-id { min-width:0; max-width:100%; flex:1 1 0; display:flex; align-items:center; gap:.28rem; overflow:hidden; white-space:nowrap; font: .77rem ui-monospace,SFMono-Regular,Menlo,monospace; }

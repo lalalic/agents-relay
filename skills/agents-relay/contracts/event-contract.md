@@ -47,7 +47,7 @@ accepted `task.completed` event. Use an absolute HTTP(S) URL without embedded
 credentials, pointing to an authorized, verified deliverable. Script Shortcuts
 and DAG Model Workers declare `output.finalUrl` in their structured result;
 commit-required Model Workers pass `--final-url URL` to `task complete`.
-Relay retains it with the accepted Task result; Dashboard shows an Output link
+Relay retains it with the accepted Task result; Dashboard makes the existing completed status a link
 when the URL is valid. Missing or malformed URLs are not links and do not
 replace any role-specific completion or validation requirement.
 

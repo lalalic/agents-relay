@@ -230,23 +230,36 @@ test('Real Chrome / native SQLite Dashboard', {timeout:120000},async t=>{
       await item.locator('summary').click();
       assert.deepEqual(JSON.parse(await item.locator('.event-data').innerText()),data);
     });
-    await t.test('generic final output links are safe and survive a dashboard reload',async()=>{
+    await t.test('completed status links are safe, clickable and survive a dashboard reload',async()=>{
       const valid='https://example.test/final.mp4';
       history.push(...[['928',valid],['929','javascript:alert(1)']].map(([id,url],i)=>({cursor:7+i,event:{version:1,type:'task.completed',event_id:'output-fixture-'+id,timestamp:'2026-11-25T10:05:0'+i+'Z',source:{id:'job/92/task/'+id+'/execution/fixture-execution'},data:{output:{finalUrl:url}}}})));
       history.push({cursor:9,event:{version:1,type:'task.completed',event_id:'stale-output-fixture',timestamp:'2026-11-25T10:05:02Z',source:{id:'job/92/task/928/execution/stale-execution'},data:{output:{finalUrl:valid}}}});
       await jobRow('91').locator('.job-button').click();
       await jobRow('92').locator('.job-button').click();
-      const output=page.locator('.task-line:has(> .task-row[data-task-id="928"]) > a.task-output-link');
+      const output=page.locator('.task-line:has(> .task-row[data-task-id="928"]) > a.final-status-link');
       await output.waitFor();
+      assert.equal(await output.innerText(),'SUCCEEDED');
       assert.equal(await output.getAttribute('href'),valid);
+      assert.equal(await page.locator('.task-row[data-task-id="928"] .badge').count(),0);
       assert.equal(await output.getAttribute('target'),'_blank');
       assert.equal(await output.getAttribute('rel'),'noopener noreferrer');
-      assert.equal(await page.locator('.task-line:has(> .task-row[data-task-id="929"]) > a.task-output-link').count(),0);
-      const event=page.locator('[data-event-id="output-fixture-928"] a.task-output-link');
+      assert.equal(await page.locator('.task-line:has(> .task-row[data-task-id="929"]) > a.final-status-link').count(),0);
+      const event=page.locator('[data-event-id="output-fixture-928"] a.final-status-link');
       await event.waitFor();
       assert.equal(await event.getAttribute('href'),valid);
-      assert.equal(await page.locator('[data-event-id="output-fixture-929"] a.task-output-link').count(),0);
-      assert.equal(await page.locator('[data-event-id="stale-output-fixture"] a.task-output-link').isVisible(),false);
+      assert.equal(await event.locator('..').locator('span.event-kind').isVisible(),false);
+      assert.equal(await page.locator('[data-event-id="stale-output-fixture"] span.event-kind').isVisible(),true);
+      // Actual click opens a new tab without changing task selection.
+      const selectedBefore=await page.locator('.task-row[aria-current="true"]').count();
+      await page.context().route(valid,route=>route.fulfill({status:200,contentType:'text/html',body:'Final output fixture'}));
+      const [popup]=await Promise.all([page.waitForEvent('popup'),output.click()]);
+      await popup.waitForURL(valid,{waitUntil:'domcontentloaded'});
+      assert.equal(popup.url(),valid);
+      await popup.close();
+      await page.context().unroute(valid);
+      assert.equal(await page.locator('.task-row[aria-current="true"]').count(),selectedBefore);
+      assert.equal(await page.locator('[data-event-id="output-fixture-929"] a.final-status-link').count(),0);
+      assert.equal(await page.locator('[data-event-id="stale-output-fixture"] a.final-status-link').isVisible(),false);
       await page.reload({waitUntil:'domcontentloaded'});
       await output.waitFor();
       assert.equal(await output.getAttribute('href'),valid);
