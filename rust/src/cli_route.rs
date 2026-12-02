@@ -1,5 +1,5 @@
 //! Detached entry to the same native Execution Router used by model Workers.
-//! The caller owns execution; only read-only shared observations, no Job or audit writes.
+//! Inspection is read-only; execution callers opt into the canonical routing audit. No Job writes.
 use crate::{
     decision::{decision_mode, execution_decision_engine},
     execution_routing::select_execution_route_with,
@@ -186,6 +186,7 @@ fn options(input: &Value) -> Result<(Value, Value, Vec<Value>), String> {
     Ok((requirements, opts, recent))
 }
 
+#[cfg(test)]
 pub(crate) fn route_with(
     input: &Value,
     workers: &[Value],
@@ -194,11 +195,32 @@ pub(crate) fn route_with(
     rules_path: &Path,
     decide: impl FnOnce(&Value, &Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    let (requirements, opts, recent) = options(input)?;
-    let routed = select_execution_route_with(
-        workers, &requirements, &opts, profile_home, policy_path, rules_path,
-        chrono::Utc::now().timestamp_millis(), &recent, true, decide,
+    route_with_audit(input,workers,profile_home,policy_path,rules_path,None,decide)
+}
+
+fn route_with_audit(
+    input:&Value,workers:&[Value],profile_home:&Path,policy_path:&Path,rules_path:&Path,
+    audit:Option<(&Path,&str)>,
+    decide:impl FnOnce(&Value,&Value)->Result<Value,String>,
+)->Result<Value,String>{
+    let (requirements,mut opts,recent)=options(input)?;
+    opts["recordDecisionAudit"]=json!(audit.is_some());
+    let mut routed=select_execution_route_with(
+        workers,&requirements,&opts,profile_home,policy_path,rules_path,
+        chrono::Utc::now().timestamp_millis(),&recent,true,decide,
     )?;
+    if let Some((store,inference_id))=audit{
+        let record=&mut routed["audit"];
+        if !record.is_object() || record["decision_id"].as_str().is_none(){
+            return Err("Execution Router did not produce an audit decision".into());
+        }
+        record["correlation"]["inference_id"]=json!(inference_id);
+        record["correlation"]["execution_kind"]=json!("detached_inference");
+        // Observability must not change execution or cause duplicate paid calls.
+        if let Err(error)=crate::decision_audit::append_routing_audit(store,record){
+            eprintln!("Decision audit append failed: {error}");
+        }
+    }
     Ok(json!({"selection":routed["selection"],"model":routed["model"],"routing":routed["routing"]}))
 }
 
@@ -230,6 +252,14 @@ fn hydrate_observations(
 }
 
 pub fn run(args: &[String], stdin: Option<&str>) -> Result<Value, String> {
+    run_internal(args,stdin,None)
+}
+
+pub(crate) fn run_inference(input:&Value,inference_id:&str)->Result<Value,String>{
+    run_internal(&["--input-file".into(),"-".into()],Some(&input.to_string()),Some(inference_id))
+}
+
+fn run_internal(args:&[String],stdin:Option<&str>,inference_id:Option<&str>)->Result<Value,String>{
     let (input_path, explicit_rules) = parse_args(args)?;
     let mut input = read_request(input_path, stdin)?;
     // The native daemon supports Codex as its Model Worker. A detached
@@ -244,12 +274,11 @@ pub fn run(args: &[String], stdin: Option<&str>) -> Result<Value, String> {
     let rules = execution_router_rules_path(explicit_rules, env_rules.as_deref(), &home);
     hydrate_observations(&mut input,||crate::cli_support::relay_routing_usage(args),
         ||crate::decision_audit::routing_recent_results(&crate::relay_store::relay_store_directory()))?;
-    route_with(
-        &input,
-        &[native_codex_worker()],
-        &default_codex_home(),
-        &home.join(".agents-relay/routing-policy.json"),
-        Path::new(&rules),
+    let store=crate::relay_store::relay_store_directory();
+    route_with_audit(
+        &input,&[native_codex_worker()],&default_codex_home(),
+        &home.join(".agents-relay/routing-policy.json"),Path::new(&rules),
+        inference_id.map(|id|(store.as_path(),id)),
         |request, contract| execution_decision_engine().decide(request, contract),
     )
 }
@@ -333,6 +362,25 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+    #[test]
+    fn executed_inference_audits_same_route_but_inspection_never_writes(){
+        let f=Fixture::new();
+        let store=f.0.join("stores");
+        let request=json!({"taskFacts":{"task":{"taskCapabilities":["text"]}},"eligibleProfiles":["quality"]});
+        let choose=|_:&Value,c:&Value|Ok(json!({"type":"choice","choice":c["choices"][0]}));
+        let inspected=f.route(&request,choose).unwrap();
+        let path=crate::decision_audit::audit_path(&store);
+        assert!(!path.exists());
+        let executed=route_with_audit(&request,&[native_codex_worker()],&f.0,
+            &f.0.join("policy.json"),&f.0.join("rules.md"),Some((&store,"inference-fixture")),choose).unwrap();
+        assert_eq!(inspected["routing"]["model"],executed["routing"]["model"]);
+        let records=crate::decision_audit::JsonlDecisionAuditStore::new(path).read();
+        assert_eq!(records.len(),1);
+        assert_eq!(records[0]["decision_id"],executed["routing"]["decisionId"]);
+        assert_eq!(records[0]["correlation"]["inference_id"],"inference-fixture");
+        assert_eq!(records[0]["selected"]["model"]["profile"],"quality");
+        assert!(records[0]["correlation"].get("job_id").is_none());
     }
     #[test]
     fn detached_model_agent_reads_effective_inherited_hints_into_one_router_request(){

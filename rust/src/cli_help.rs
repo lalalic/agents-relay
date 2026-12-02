@@ -43,7 +43,7 @@ The installed command and local Rust build use the same native implementation."#
         "infer",
         r#"Run synchronous, detached inference using the shared Execution Router.
 Usage: agents-relay infer --capability text|vision --prompt TEXT [--input IMAGE ...] [--reasoning LEVEL] [--eligible-profiles CSV] [--format text|json]
-Vision requires a caller-verified image-capable profile allowlist. Text accepts no images. Selected Codex provider/model/profile/reasoning is pinned, read-only and ephemeral. JSON format requires an object. Output is raw answer on stdout; route receipt and failures on stderr. No Job, Task, retries, or provider fallback. Only capability facts go to the router. The caller must authorize external transfer and cost."#,
+Vision requires a caller-verified image-capable profile allowlist. Text accepts no images. Selected Codex provider/model/profile/reasoning is pinned, read-only and ephemeral. JSON format requires an object. Output is raw answer on stdout; route receipt and failures on stderr. Actual decisions and outcomes are appended to the shared decision-audit.jsonl; route inspection stays read-only. No Job or Task. Recovery is limited to proven no-effect provider rejections. Only capability facts go to the router. The caller must authorize external transfer and cost."#,
     ),
     (
         r##########"route"##########,

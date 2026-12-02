@@ -156,7 +156,8 @@ impl JsonlDecisionAuditStore {
         }
         let mut file=OpenOptions::new().create(true).append(true)
             .open(&self.path).map_err(|error|error.to_string())?;
-        writeln!(file,"{}",sanitize(record,"")).map_err(|error|error.to_string())
+        let line=format!("{}\n",sanitize(record,""));
+        file.write_all(line.as_bytes()).map_err(|error|error.to_string())
     }
     pub fn read(&self)->Vec<Value>{
         let Ok(raw)=fs::read_to_string(&self.path)else{return Vec::new();};
@@ -454,6 +455,11 @@ pub fn audit_path(store_directory: &std::path::Path) -> PathBuf {
         store_directory.parent().unwrap_or(store_directory)
     } else { store_directory };
     root.join("decision-audit.jsonl")
+}
+
+/// One canonical persistence boundary for actual managed and detached route decisions.
+pub fn append_routing_audit(store_directory:&Path,record:&Value)->Result<(),String>{
+    JsonlDecisionAuditStore::new(audit_path(store_directory)).append(record)
 }
 
 /// Shared bounded route history for managed and detached routing.

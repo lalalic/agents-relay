@@ -10,7 +10,7 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     thread,
-    time::Duration,
+    time::{Duration,Instant},
 };
 
 const USAGE: &str = "Usage: agents-relay infer --capability text|vision --prompt TEXT [--input IMAGE ...] [--reasoning LEVEL] [--eligible-profiles CSV] [--format text|json]";
@@ -277,17 +277,52 @@ fn execute(request: &Request, route: &Value) -> Result<String, String> {
     request.result(&answer)
 }
 
+// Outcome records share the managed audit schema and recent-route reader.
+// Never persist the prompt, image paths, model output or raw provider errors.
+fn audit_outcome(decision:&Value,inference_id:&str,elapsed_ms:u64,result:&Result<String,String>)->Option<Value>{
+    let route=&decision["routing"];
+    let id=route["decisionId"].as_str()?;
+    let (kind,summary)=match result{
+        Ok(_)=>("success".to_owned(),"inference_completed"),
+        Err(error)=>{
+            let kind=crate::route_outcome_recording::classify_routing_failure(error,"runtime_failure");
+            let summary=if error=="Inference returned invalid JSON" || error=="Inference JSON must be an object"{
+                "inference_invalid_json"
+            }else if error=="Empty inference response" || error=="Inference did not produce a final answer"{
+                "inference_missing_answer"
+            }else{crate::decision_audit::router_reason_code(&kind,error)};
+            (kind,summary)
+        }
+    };
+    let mut record=crate::decision_audit::outcome_for_decision(id,&kind,summary,Some(&json!({
+        "inference_id":inference_id,"execution_id":id,"duration_ms":elapsed_ms,
+        "route":{"worker":decision["selection"]["workerId"],"adapter":decision["selection"]["adapter"],
+            "provider":route["provider"],"model":route["model"],"profile":route["profile"],"reasoning":route["reasoning"]}
+    })));
+    record["correlation"]=json!({"inference_id":inference_id,"execution_kind":"detached_inference"});
+    Some(record)
+}
+
 pub fn run(args: &[String]) -> Result<Value, String> {
     let request = parse(args)?;
+    let inference_id=crate::events::random_uuid();
+    let store=crate::relay_store::relay_store_directory();
     crate::native_codex_thread::detached_provider_recovery(
         |excluded| {
             let facts=request.routing_request(excluded);
-            cli_route::run(&["--input-file".into(),"-".into()],Some(&facts.to_string()))
+            cli_route::run_inference(&facts,&inference_id)
         },
         |decision| {
             let route=request.selected_route(decision)?;
-            eprintln!("{}",json!({"type":"inference.route","profile":route["profile"],"provider":route["provider"],"model":route["model"],"reasoning":route["reasoning"]}));
-            execute(&request,route).map(Value::String)
+            eprintln!("{}",json!({"type":"inference.route","inferenceId":inference_id,"decisionId":route["decisionId"],"profile":route["profile"],"provider":route["provider"],"model":route["model"],"reasoning":route["reasoning"]}));
+            let start=Instant::now();
+            let result=execute(&request,route);
+            if let Some(record)=audit_outcome(decision,&inference_id,start.elapsed().as_millis() as u64,&result){
+                if let Err(error)=crate::decision_audit::append_routing_audit(&store,&record){
+                    eprintln!("Decision audit append failed: {error}");
+                }
+            }
+            result.map(Value::String)
         })
 }
 
@@ -331,6 +366,18 @@ mod tests {
                 .collect::<Vec<_>>()
         )
         .is_err());
+    }
+    #[test]
+    fn detached_outcomes_correlate_without_private_payload(){
+        let decision=json!({"selection":{"workerId":"codex","adapter":"codex"},"routing":{"decisionId":"decision-1","provider":"openai","model":"fixture","profile":"vision-low","reasoning":"low"}});
+        let success=audit_outcome(&decision,"infer-1",25,&Ok("private answer".into())).unwrap();
+        let failure=audit_outcome(&decision,"infer-1",42,&Err("timeout private prompt secret".into())).unwrap();
+        assert_eq!(success["kind"],"success");assert_eq!(failure["kind"],"timeout");
+        assert_eq!(failure["decision_id"],"decision-1");assert_eq!(failure["evidence"]["duration_ms"],42);
+        assert!(!success.to_string().contains("private answer"));assert!(!failure.to_string().contains("private prompt"));
+        let mapped=crate::decision_audit::route_result(&failure,&failure["evidence"]["route"]).unwrap();
+        assert_eq!(mapped["reason"],"worker_timeout");
+        assert_eq!(mapped["profile"],"vision-low");
     }
     #[test]
     fn text_json_output_is_validated() {

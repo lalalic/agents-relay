@@ -813,9 +813,7 @@ impl IsolatedSQLiteWriteHost {
     }
     fn append_routing_audit(&self, record: Option<&Value>) {
         if let Some(record)=record {
-            let store=crate::decision_audit::JsonlDecisionAuditStore::new(
-                crate::decision_audit::audit_path(&self.config.store_directory));
-            if let Err(error)=store.append(record) {
+            if let Err(error)=crate::decision_audit::append_routing_audit(&self.config.store_directory,record) {
                 eprintln!("Decision audit append failed: {error}");
             }
         }
