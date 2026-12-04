@@ -75,11 +75,14 @@ descendants inherit that declaration through normal `extends`.
 A replacement Agent with no inherited parent must declare its own
 mandatory dependencies. Generic Worker, Reviewer, Troubleshooter and Neo Project DAG Stage Agents declare no project Context by default. Relay development uses a project Reviewer override to select AGENTS.md; other projects can explicitly select their own context.
 
-The selected project `AGENTS.md` is actually read into a lower-priority
-User reference section. A missing or unreadable **declared** file fails
-closed; unrelated files and project README are not bulk-loaded.
+For implementation Jobs, the selected project `AGENTS.md` is read into a
+lower-priority User reference section. A missing or unreadable **declared**
+file fails closed; unrelated files and project README are not bulk-loaded.
 An absent execution Context may not silently bypass Planner's declared
-AGENTS.md requirement.
+AGENTS.md requirement. Project Runs, including their DAG workers and recovery
+helpers, do not select project implementation Context even if the Agent
+inherits a `contexts` declaration. They retain their effective Agent,
+mandatory Contracts, required Skills and Run assignment.
 
 ### Skill names, not files
 
@@ -122,17 +125,14 @@ remaining work; resume continues interrupted work. Corrective terminal turns
 retain their existing narrow instruction. The current execution binding and
 new authorized input replace the first assignment. No project or role-specific
 workflow is embedded in this builder. For native profiles, trusted Developer
-instructions remain current and complete. For Neo, a thread/route-fenced
-delivery receipt permits omission of unchanged reusable instructions; current
-execution bootstrap commands always travel. If that receipt is absent or
-the resolved Agent/Contracts/context changed, refresh the current role,
-Contracts and reference context, still using the recovery assignment.
-The delivery identity excludes assignment title and per-operation user input.
-Revision Tasks inherit verified thread/route delivery receipts.
-The digest is only a delivery deduplication identity, never file acceptance
-or a reason to skip current file resolution. Model/tool progress on the
-owned thread is required to record the receipt; thread creation alone is
-insufficient. Planner keeps its existing full context delivery. Neo ordinary
+instructions remain current and complete. A compatible Neo resume sends
+only the continuation assignment, new execution binding and current bootstrap.
+No prior prompt receipt or content fingerprint is required. The persisted
+thread and its provider/model/profile binding determine compatibility.
+Fresh or incompatible threads receive the complete applicable context.
+If a resumed Agent lacks its required role or Contracts, it must stop and
+report the missing context. Planner keeps its existing full context delivery.
+Neo ordinary
 user-message authority is not privileged ChatGPT System/Developer delivery.
 
 **XChat / WebChat:** The Neo XChat Bootstrap provides Global rules,

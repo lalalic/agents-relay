@@ -3,7 +3,7 @@
 use crate::{
     execution_process_tracker::monitor_execution_process,
     native_codex_thread::{
-        build_codex_turn_args, compatible_thread, persist_task_thread, persist_prompt_context_receipt, worker_turn_layers,
+        build_codex_turn_args, compatible_thread, persist_task_thread, worker_turn_layers,
         CodexTurnFacts,
     },
     owned_process::{OwnedProcessManager, OwnedProcessOptions, TerminationReason},
@@ -334,12 +334,9 @@ fn run_codex_turn(
     let prior = prior_thread.map(str::to_owned);
     let resume = resume_thread.map(str::to_owned);
     let launched_route = route.clone();
-    let context_fingerprint=layers.continuation.as_ref().map(|v|v.fingerprint.clone());
     let output_thread = thread::spawn(move || {
         let mut facts = CodexTurnFacts::new();
         let mut recorded = resume;
-        let mut observed_thread=false;
-        let mut context_receipt_recorded=false;
         let mut read_error: Option<String> = None;
         // Drain stdout for the entire owned process. Keep only parsed facts
         // and one event at a time, never an accumulated transcript.
@@ -386,27 +383,6 @@ fn run_codex_turn(
                         continue;
                     }
                     _ => {}
-                }
-                observed_thread=true;
-            }
-            // A thread.started alone is not proof that the model received
-            // this turn. Only record after actual model/tool progress or a
-            // completed turn, fenced to the current execution and thread.
-            if observed_thread && !context_receipt_recorded {
-                if let (Some(id),Some(fingerprint))=(recorded.as_deref(),context_fingerprint.as_deref()) {
-                    if let Ok(event)=serde_json::from_str::<Value>(line) {
-                        let kind=field(&event,"type");
-                        let item_type=field(&event["item"],"type");
-                        let model_progress=kind=="turn.completed"
-                            || (matches!(kind,"item.started"|"item.updated"|"item.completed")
-                                && matches!(item_type,"reasoning"|"agent_message"|"message"|"command_execution"|"mcp_tool_call"|"file_change"));
-                        if model_progress {
-                            // A missing receipt simply requires a full policy
-                            // refresh next time; never fail completed work for it.
-                            context_receipt_recorded=persist_prompt_context_receipt(
-                                &db_for_thread,&jid,&tid,&xid,id,&launched_route,fingerprint).is_ok();
-                        }
-                    }
                 }
             }
             // Release an unusually large event allocation rather than

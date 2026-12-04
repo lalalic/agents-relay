@@ -21,9 +21,7 @@ pub struct PromptLayers {
 #[derive(Debug, Clone)]
 pub struct ContinuationLayers {
     pub binding: String,
-    pub refresh: String,
     pub bootstrap: String,
-    pub fingerprint: String,
 }
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PromptAgent {
@@ -365,7 +363,6 @@ pub fn build_relay_work_prompt(
     {
         user.push(with_execution_binding(instructions.trim(), input)?);
     }
-    let reference_start = user.len();
     let suggested = references(&input["suggestedSkills"]);
     if !suggested.is_empty() {
         user.push(format!(
@@ -470,24 +467,6 @@ pub fn build_relay_work_prompt(
         effective_system.push_str("\n\n");
         effective_system.push_str(&directive);
     }
-    // Delivery deduplication only: compare the actual effective instructions
-    // and inline context, NOT execution-specific commands/IDs. All files are
-    // still resolved/read/validated on every launch. Changed content is sent.
-    let reusable = json!({
-        "schema":"relay.continuation-context.v1",
-        "role":role,
-        "policy":input["trustedRuntimePolicy"],
-        "agentName":input["agentName"],
-        "agentDescription":input["agentDescription"],
-        "interactiveReviewEnabled":input["interactiveReviewEnabled"],
-        "executionBootstrap":input["executionBootstrap"],
-        "projectPath":input["projectPath"],
-        "references":selected,
-        "context":required_contents,
-        "suggestedSkills":input["suggestedSkills"]
-    });
-    let fingerprint=format!("{:x}",Sha256::digest(serde_json::to_vec(&reusable).map_err(|e|e.to_string())?));
-    let refresh=user[reference_start..].join("\n");
     let bootstrap=if bootstrap.is_empty(){
         "Use the current Execution binding and the applicable mandatory Contracts. Recover authoritative context before continuing.".into()
     } else {
@@ -496,7 +475,7 @@ pub fn build_relay_work_prompt(
     let mut layers=PromptLayers::new(effective_system, user.join("\n"), selected)?
         .with_agent(string_field(input, "agentName"), string_field(input, "agentDescription"));
     layers.continuation=Some(ContinuationLayers{
-        binding:continuation_binding.join("\n"),refresh,bootstrap,fingerprint
+        binding:continuation_binding.join("\n"),bootstrap
     });
     Ok(layers)
 }

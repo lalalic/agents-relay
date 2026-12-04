@@ -155,11 +155,6 @@ pub(crate) fn inherit_revision_thread(prior:&Value,revision:&mut Value)->Result<
         revision["routing"]=binding;
     }
     if let Some(selection)=prior.get("workerSelection"){revision["workerSelection"]=selection.clone();}
-    if let Some(receipt)=prior.get("promptContextReceipt").filter(|r|
-        r["threadId"]==prior["threadId"] && r["route"]==thread_route(&revision["routing"])
-        && r["fingerprint"].is_string()){
-        revision["promptContextReceipt"]=receipt.clone();
-    }
     Ok(())
 }
 
@@ -207,64 +202,31 @@ pub fn find_session_file(home: &Path, id: &str) -> Option<PathBuf> {
     }
 }
 
-/// A compatible Worker resume always has a recovery-specific User prompt.
-/// A fresh thread receives the complete canonical bundle. The Neo adapter
-/// also needs the current full role/Contracts if delivery is unknown/changed;
-/// other profiles retain full trusted developer instructions on every turn.
+/// A compatible Worker resume carries only the new assignment and execution
+/// binding. A fresh thread receives the full canonical bundle. Neo forwards
+/// the latest User message; native providers still receive trusted developer
+/// instructions through their native transport.
 pub fn worker_turn_layers(
     record:&Value, route:&Value, home:&Path,
     layers:&crate::agent_prompt_builder::PromptLayers, corrective:Option<&str>,
 )->crate::agent_prompt_builder::PromptLayers{
     let mut current=layers.clone();
-    let Some(thread)=compatible_thread(record,route) else {
+    if compatible_thread(record,route).is_none() {
         current.user=recovery_prompt(record,route,home,&layers.user);
         return current;
-    };
+    }
     let Some(parts)=&layers.continuation else {
         current.user=recovery_prompt(record,route,home,&layers.user);
         return current;
     };
-    let receipt=&record["promptContextReceipt"];
-    let known=receipt["threadId"]==thread
-        && receipt["route"]==thread_route(route)
-        && receipt["fingerprint"]==parts.fingerprint;
     let assignment=corrective.map(str::to_owned).or_else(||
         crate::managed_worker_input::continuation_assignment(record))
         .unwrap_or_else(|| "Continue the existing Task. Recover authoritative context and verify existing artifacts and uncertain external effects; do not repeat completed operations. Finish remaining work and verify the terminal outcome.".into());
     current.user=format!("{}\n\n{}",assignment,parts.binding);
-    if !known {
-        current.user.push_str("\n\n# Current reference/assignment refresh (supersedes older context)\n");
-        current.user.push_str(&parts.refresh);
-    }
-    if field(route,"profile")=="neo" && known {
+    if field(route,"profile")=="neo" {
         current.system=format!("Continue the previously delivered effective Agent and Mandatory Contracts on this exact thread. The NEW execution binding and commands below replace all earlier execution-specific commands. Re-read the current authoritative Task context; if any required role or Contract is unavailable, stop and report the missing context rather than guess.\n\n{}",parts.bootstrap);
     }
     current
-}
-
-/// Persist only a content-delivery receipt, not a lifecycle transition. The
-/// caller must have observed real model/tool output on the exact owned thread.
-/// A stale or terminal generation cannot overwrite the current receipt.
-pub fn persist_prompt_context_receipt(
-    db:&Path,job_id:&str,task_id:&str,execution_id:&str,thread:&str,
-    route:&Value,fingerprint:&str,
-)->Result<(),String>{
-    let store=SQLiteRelayStore::open_without_claim_reset(db,Some(job_id))?;
-    store.mutate_job(job_id,|mut job|{
-        let task=job.get_mut("tasks").and_then(Value::as_array_mut)
-            .and_then(|rows|rows.iter_mut().find(|t|field(t,"id")==task_id))
-            .ok_or("Task missing during prompt context receipt")?;
-        if field(task,"executionId")!=execution_id
-            || !matches!(field(task,"state"),"QUEUED"|"RUNNING")
-            || compatible_thread(task,route)!=Some(thread)
-            || thread_route(&task["routing"])!=thread_route(route) {
-            return Err("Stale Codex execution cannot record prompt context receipt".into());
-        }
-        task["promptContextReceipt"]=json!({"threadId":thread,"route":thread_route(route),
-            "fingerprint":fingerprint,"executionId":execution_id});
-        Ok(job)
-    })?;
-    Ok(())
 }
 
 /// Supply only path/identity metadata. The original Task/Plan prompt and

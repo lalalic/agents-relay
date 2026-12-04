@@ -123,8 +123,17 @@ where
     } else {
         agent.to_owned()
     };
+    // Project Run executes the declared DAG and Run artifacts, not the
+    // implementation instructions in the project's AGENTS.md. Preserve all
+    // explicit Contract and Skill declarations. The same rule covers Run
+    // recovery helpers which have no dagNode of their own.
+    let mut reference_metadata = selected["metadata"].clone();
+    if job["graphStartContext"].is_object() || task["dagNode"].is_object() {
+        reference_metadata.as_object_mut()
+            .ok_or("Agent metadata must be an object")?.remove("contexts");
+    }
     let selected_refs = crate::agent_context::selected_references(
-        &selected["metadata"],
+        &reference_metadata,
         context,
         package_root,
         adapter,

@@ -752,14 +752,14 @@ fn recovered_model_worker_delivers_new_assignment_and_binding_on_both_thread_rou
         let prompt=args.last().unwrap();
         assert!(prompt.contains("Continue from existing cut"));
         assert!(prompt.contains("job/9001/task/9002/execution/new-execution"));
-        assert!(prompt.contains("# Test-only real Agent contract"));
+        assert_eq!(prompt.contains("# Test-only real Agent contract"),resume.is_none());
         assert_eq!(args.iter().any(|a|a=="resume"),resume.is_some());
     }
     fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
-fn compatible_worker_recovery_compacts_every_profile_and_refreshes_changed_policy() {
+fn compatible_worker_recovery_compacts_every_profile_without_context_receipt() {
     use agents_relay_rust2::native_codex_thread::{build_codex_turn_args,worker_turn_layers,thread_route};
     let root=fixture();let db=root.join("relay.sqlite");
     let mut record=job(&root);
@@ -776,11 +776,6 @@ fn compatible_worker_recovery_compacts_every_profile_and_refreshes_changed_polic
     store.save_job(&record).unwrap();store.close().unwrap();
     let roots=WorkerContextRoots::isolated(&root);
     let layers=native_codex_managed_prompt(&db,&record,&record["tasks"][0],&root,&roots).unwrap();
-    let fingerprint=layers.continuation.as_ref().unwrap().fingerprint.clone();
-    let mut previous=record.clone();
-    previous["tasks"][0]["executionId"]=json!("old-execution");
-    let old=native_codex_managed_prompt(&db,&previous,&previous["tasks"][0],&root,&roots).unwrap();
-    assert_eq!(old.continuation.unwrap().fingerprint,fingerprint);
     for route in [json!({"provider":"neo-local","model":"neo","profile":"neo"}),
                   json!({"provider":"openai","model":"gpt-6-sol","profile":"sol"}),
                   json!({"provider":"openai","model":"gpt-6-luna"}),
@@ -788,8 +783,6 @@ fn compatible_worker_recovery_compacts_every_profile_and_refreshes_changed_polic
         let task=&mut record["tasks"][0];
         task["threadRoute"]=thread_route(&route);
         task["routing"]=route.clone();
-        task["promptContextReceipt"]=json!({"threadId":thread,"route":thread_route(&route),
-            "fingerprint":fingerprint,"executionId":"old-execution"});
         let current=worker_turn_layers(task,&route,&root,&layers,None);
         let args=build_codex_turn_args(&route,root.to_str().unwrap(),Some(thread),&current).unwrap();
         let prompt=args.last().unwrap();
@@ -810,15 +803,12 @@ fn compatible_worker_recovery_compacts_every_profile_and_refreshes_changed_polic
         assert!(corrective.user.contains("Corrective terminal turn"));
         assert!(!corrective.user.contains("Continue from existing cut"));
         assert!(corrective.user.contains("new-execution"));
-        // Unknown previous delivery or changed role/contract requires refresh,
-        // never replay the initial Task assignment on a compatible thread.
+        // Missing or stale legacy receipts do not alter the resume prompt.
         for receipt in [Value::Null,json!({"threadId":thread,"route":thread_route(&route),"fingerprint":"old-policy"})]{
             task["promptContextReceipt"]=receipt;
-            let refresh=worker_turn_layers(task,&route,&root,&layers,None);
-            assert_eq!(refresh.system,layers.system);
-            assert!(refresh.user.contains("Current reference/assignment refresh"));
-            assert!(!refresh.user.contains("INITIAL_ASSIGNMENT_TITLE"));
-            assert!(refresh.user.contains("Continue from existing cut"));
+            let same=worker_turn_layers(task,&route,&root,&layers,None);
+            assert_eq!(same.system,current.system);
+            assert_eq!(same.user,current.user);
         }
         task["threadRoute"]=json!({"provider":"other","model":"other","profile":""});
         let fresh=worker_turn_layers(task,&route,&root,&layers,None);
@@ -829,7 +819,6 @@ fn compatible_worker_recovery_compacts_every_profile_and_refreshes_changed_polic
     // Changed on-disk agent content is re-resolved, not frozen by a receipt.
     fs::write(root.join("agents/fixture.agent.md"),"---\nname: fixture\nextends: worker\ncapabilities: [model, local_repo]\n---\n# REVISED_ROLE\n").unwrap();
     let changed=native_codex_managed_prompt(&db,&record,&record["tasks"][0],&root,&roots).unwrap();
-    assert_ne!(changed.continuation.as_ref().unwrap().fingerprint,fingerprint);
     assert!(changed.system.contains("REVISED_ROLE"));
     fs::remove_dir_all(root).unwrap();
 }
@@ -857,8 +846,7 @@ fn all_continuation_operations_use_generic_assignment_on_every_profile(){
         for route in [json!({"provider":"neo-local","model":"neo","profile":"neo"}),json!({"provider":"openai","model":"gpt-6-sol","profile":"sol"}),json!({"provider":"openai","model":"gpt-6-luna"})]{
             task["routing"]=route.clone();task["threadRoute"]=thread_route(&route);
             let layers=native_codex_managed_prompt(&db,&record,&task,&root,&roots).unwrap();
-            let fingerprint=&layers.continuation.as_ref().unwrap().fingerprint;
-            for receipt in [Value::Null,json!({"threadId":thread,"route":thread_route(&route),"fingerprint":fingerprint})]{
+            for receipt in [Value::Null,json!({"threadId":thread,"route":thread_route(&route),"fingerprint":"stale"})]{
                 task["promptContextReceipt"]=receipt;
                 let current=worker_turn_layers(&task,&route,&root,&layers,None);
                 let args=build_codex_turn_args(&route,root.to_str().unwrap(),Some(thread),&current).unwrap();
@@ -879,5 +867,28 @@ fn all_continuation_operations_use_generic_assignment_on_every_profile(){
     agents_relay_rust2::task_actions::claim_recovery(task,&mut entry);
     task["executionId"]=json!("new");task["executionHistory"]=json!([entry]);
     assert!(agents_relay_rust2::managed_worker_input::continuation_assignment(task).unwrap().starts_with("# Resume assignment"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+
+#[test]
+fn project_run_workers_and_recovery_helpers_do_not_load_implementation_context() {
+    let root=fixture();let db=root.join("relay.sqlite");
+    fs::write(root.join("AGENTS.md"),"IMPLEMENTATION_ONLY_CONTEXT_SENTINEL").unwrap();
+    fs::write(root.join("agents/fixture.agent.md"),
+        "---\nname: fixture\nextends: worker\ncontexts: [AGENTS.md]\ncapabilities: [model, local_repo]\n---\n# Test-only real Agent contract\n").unwrap();
+    let mut record=job(&root);
+    let store=SQLiteRelayStore::open(&db,Some("9001")).unwrap();
+    store.save_job(&record).unwrap();store.close().unwrap();
+    let roots=WorkerContextRoots::isolated(&root);
+    let implementation=native_codex_managed_prompt(&db,&record,&record["tasks"][0],&root,&roots).unwrap();
+    assert!(implementation.user.contains("IMPLEMENTATION_ONLY_CONTEXT_SENTINEL"));
+    assert!(implementation.references.iter().any(|r|r["kind"]=="context"));
+    record["graphStartContext"]=json!({"projectRoot":root,"workspaceRoot":root.parent()});
+    let run=native_codex_managed_prompt(&db,&record,&record["tasks"][0],&root,&roots).unwrap();
+    assert!(!run.user.contains("IMPLEMENTATION_ONLY_CONTEXT_SENTINEL"));
+    assert!(!run.references.iter().any(|r|r["kind"]=="context"));
+    assert!(run.system.contains("Test-only real Agent contract"));
+    assert!(run.system.contains("<contracts>"));
     fs::remove_dir_all(root).unwrap();
 }
