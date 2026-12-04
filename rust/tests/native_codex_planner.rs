@@ -140,7 +140,8 @@ fn neo_profile_planner_delivers_role_in_user_prompt_to_process() {
     assert!(user.contains("Use matching Plan context and apply CLI only"));
     assert!(user.contains("<execution-bootstrap>"));
     assert!(user.contains("Plan: plan-1"));
-    assert!(user.contains("not privileged ChatGPT messages"));
+    assert!(user.starts_with("You are "));
+    assert!(!user.contains("Relay managed Agent instructions"));
     fs::remove_dir_all(root).unwrap();
 }
 

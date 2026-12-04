@@ -89,13 +89,8 @@ pub(crate) fn apply(
     let header = format!(
         r#"model_providers.{provider}.http_headers={{{takeover}"x-neo-enforcement-context"="{encoded}"}}"#
     );
-    // Resend the canonical execution snapshot on resume as well: the prior
-    // ChatGPT thread may predate this builder, and bootstrap commands can bind
-    // a NEW execution ID. Do not replay conversation history.
-    let mut prompt = format!(
-        "# Relay managed Agent instructions (Neo profile)\n\nThis message carries the current Relay Agent and execution Contracts. References to trusted System or Developer blocks mean the included Relay instructions, not privileged ChatGPT messages. Follow them over lower-priority assignment reference data, subject to actual platform instructions. Use only the current execution binding.\n\n{}",
-        layers.system
-    );
+    // Role first; worker_turn_layers already selects fresh or compact resume.
+    let mut prompt = format!("You are {name}.\n\n{}", layers.system);
     if layers
         .references
         .iter()
@@ -103,7 +98,7 @@ pub(crate) fn apply(
     {
         prompt.push_str("\n\n# Harness Skill discovery\nUse the available Neo shell to run neo skill list (or neo skill list --project PATH), match the required Skill names exactly and read the matching SKILL.md before dependent work. Report missing required Skills as failure.");
     }
-    prompt.push_str("\n\n# Current execution assignment\n\n");
+    prompt.push_str("\n\n");
     prompt.push_str(&layers.user);
     *argv.last_mut().expect("validated final prompt") = prompt;
     argv.splice(
@@ -143,7 +138,8 @@ mod tests {
             assert!(user.contains(&layers.system));
             assert!(user.ends_with(&layers.user));
             assert!(user.contains("neo skill list"));
-            assert!(user.contains("not privileged ChatGPT messages"));
+            assert!(user.starts_with("You are director.\n"));
+            assert!(!user.contains("Relay managed Agent instructions"));
             assert!(!args
                 .iter()
                 .any(|a| a.starts_with("developer_instructions=")));

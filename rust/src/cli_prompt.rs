@@ -110,6 +110,43 @@ pub fn eval_scenario_from_args(
         .push(task.clone());
     Ok((job, task))
 }
+/// Render the actual provider-facing turn using the production resume and
+/// profile encoders. Preview never launches Codex or writes a Task.
+fn preview_turn(args: &[String], task: &Value, project: &str, layers: &PromptLayers) -> Result<Value, String> {
+    use crate::native_codex_thread::{build_codex_turn_args, compatible_thread, thread_route, worker_turn_layers};
+    let mode = arg(args, "--turn", "");
+    let profile = arg(args, "--profile", "");
+    let route = match profile {
+        "" => task["routing"].clone(),
+        "neo" => json!({"profile":"neo","provider":"neo-local","model":"neo"}),
+        "sol" => json!({"profile":"sol","provider":"openai","model":"gpt-6-sol"}),
+        _ => return Err("prompt preview --profile must be neo or sol (omit to use recorded route)".into()),
+    };
+    let mut record = task.clone();
+    match mode {
+        "fresh" => {
+            record["threadId"] = Value::Null;
+            record["threadRoute"] = Value::Null;
+        }
+        "resume" => {
+            // Explicit simulation only: this identity is never persisted or used
+            // to launch an invocation. Use the recorded compatible ID if present.
+            if compatible_thread(&record, &route).is_none() {
+                record["threadId"] = json!("11111111-2222-4333-8444-555555555555");
+                record["threadRoute"] = thread_route(&route);
+            }
+        }
+        _ => return Err("prompt preview --turn must be fresh or resume".into()),
+    }
+    let current = worker_turn_layers(&record, &route, &crate::model_routing::default_codex_home(), layers, None);
+    let argv = build_codex_turn_args(&route, project, compatible_thread(&record, &route), &current)?;
+    let user = argv.last().ok_or("Missing provider User prompt")?;
+    let developer = argv.iter().find_map(|a| a.strip_prefix("developer_instructions="))
+        .map(|v| serde_json::from_str::<String>(v)).transpose().map_err(|e| e.to_string())?;
+    Ok(json!({"previewOnly":true,"turn":mode,"route":route,
+        "user":user,"userBytes":user.len(),"developer":developer,
+        "developerBytes":developer.as_ref().map_or(0, |s|s.len())}))
+}
 /// The explicit `build_worker` callback invokes the native production
 /// managedWorkerInput path; it is called twice for isolated evaluation,
 /// preserving real production vs evaluation prompt differences.
@@ -132,6 +169,10 @@ where
             "prompt --adapter must be codex; XChat uses neo bootstrap outside Relay".into(),
         );
     }
+    let turn = arg(args, "--turn", "");
+    if !turn.is_empty() && has_arg(args, "--prepare-harness") {
+        return Err("turn preview does not prepare or modify the Harness".into());
+    }
     let eval_file = arg(args, "--eval-file", "");
     if !eval_file.is_empty() {
         // Neo Eval is a real Codex Harness client. Run the same native
@@ -145,9 +186,17 @@ where
         };
         let parsed: Value =
             serde_json::from_str(&read_file_utf8(eval_file)?).map_err(|e| e.to_string())?;
-        let (job, task) = eval_scenario_from_args(graph_dir, args, &parsed, adapter)?;
+        let (mut job, mut task) = eval_scenario_from_args(graph_dir, args, &parsed, adapter)?;
+        if !turn.is_empty() && parsed["projectRun"] == true {
+            job["graphStartContext"] = json!({"projectRoot":parsed["projectPath"]});
+            task["dagNode"] = json!({"id":"preview"});
+        }
         let context = resolve_context(field(&parsed, "projectPath"), "worker")?;
         let production = build_worker(&job, &task, &context, "production")?;
+        if !turn.is_empty() {
+            let rendered = preview_turn(args, &task, field(&parsed,"projectPath"), &production)?;
+            return output(args, &serde_json::to_string_pretty(&rendered).map_err(|e|e.to_string())?);
+        }
         let evaluation = build_worker(&job, &task, &context, "evaluation")?;
         let result = json!({
             "builder":"managedWorkerInput","mode":"isolated-evaluation",
@@ -179,6 +228,9 @@ where
         );
     }
     let project_path = field(job, "projectRoot");
+    if !turn.is_empty() && !plan_id.is_empty() {
+        return Err("turn preview currently supports Worker Tasks only".into());
+    }
     let rendered = if !plan_id.is_empty() {
         let selected = plan(job, plan_id)
             .ok_or_else(|| format!("Plan {plan_id} not found in Job {}", field(job, "id")))?;
@@ -253,7 +305,12 @@ where
         let ctx = resolve_context(project_path, role_for_task(selected))?;
         let mut selected = selected.clone();
         selected["adapter"] = json!(adapter);
-        build_worker(job, &selected, &ctx, "production")?
+        let layers = build_worker(job, &selected, &ctx, "production")?;
+        if !turn.is_empty() {
+            let rendered = preview_turn(args, &selected, project_path, &layers)?;
+            return output(args, &serde_json::to_string_pretty(&rendered).map_err(|e|e.to_string())?);
+        }
+        layers
     };
     output(
         args,
@@ -412,4 +469,42 @@ pub fn run_task_read_command(action: &str, args: &[String], job: &Value) -> Resu
         _ => return Err(format!("Unsupported Task read action {action}")),
     };
     serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+}
+
+
+#[cfg(test)]
+mod turn_preview_tests {
+    use super::*;
+    use crate::agent_prompt_builder::ContinuationLayers;
+
+    #[test]
+    fn provider_preview_uses_real_turn_encoder_without_mutating_task() {
+        let mut layers = PromptLayers::new("ROLE_SENTINEL".into(),
+            "INITIAL_ASSIGNMENT".into(), vec![]).unwrap().with_agent("editor", "Edit");
+        layers.continuation = Some(ContinuationLayers {
+            binding:"NEW_BINDING".into(), bootstrap:"NEW_COMMANDS".into()
+        });
+        let task = json!({"id":"42","threadId":null});
+        for profile in ["neo","sol"] {
+            for turn in ["fresh","resume"] {
+                let args = ["--profile",profile,"--turn",turn].map(str::to_string);
+                let result = preview_turn(&args, &task, "/tmp", &layers).unwrap();
+                let user = result["user"].as_str().unwrap();
+                assert_eq!(result["userBytes"], user.len());
+                assert_eq!(user.contains("INITIAL_ASSIGNMENT"), turn=="fresh");
+                if profile=="neo" {
+                    assert!(user.starts_with("You are editor."));
+                    assert_eq!(user.contains("ROLE_SENTINEL"), turn=="fresh");
+                    assert!(result["developer"].is_null());
+                } else {
+                    assert!(result["developer"].as_str().unwrap().contains("ROLE_SENTINEL"));
+                    assert!(!user.contains("ROLE_SENTINEL"));
+                }
+                if turn=="resume" {
+                    assert!(user.contains("NEW_BINDING"));
+                }
+                assert!(task["threadId"].is_null());
+            }
+        }
+    }
 }

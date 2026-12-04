@@ -269,7 +269,7 @@ fn contract_tool_owners_are_declared_by_exact_skill_name() {
 }
 
 #[test]
-fn loaded_named_contracts_are_grouped_as_principles_and_referenced_by_user_name() {
+fn loaded_named_contracts_are_grouped_once_with_version_bound_directory() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     for (operation, terminal, completion) in [
         ("worker", Some("event"), "event-task-completion"),
@@ -300,11 +300,12 @@ fn loaded_named_contracts_are_grouped_as_principles_and_referenced_by_user_name(
         assert_eq!(prompt.system.matches("</contract>").count(), names.len());
         for name in &names {
             assert_eq!(prompt.system.matches(&format!("<contract name=\"{name}\">")).count(),1);
-            assert!(prompt.user.contains(&format!("`{name}`")));
+            assert!(!prompt.user.contains(&format!("startup-contract `{name}`")));
         }
         assert!(prompt.user.contains(&format!("Apply `{completion}` for the terminal outcome.")));
         assert!(!prompt.user.contains("Contracts are the principal rules you must follow."));
-        assert!(prompt.user.contains("<contracts> group"));
+        assert!(prompt.user.contains("Contract directory:"));
+        assert!(!prompt.user.contains("## Mandatory named Contracts"));
     }
 }
 
@@ -346,12 +347,12 @@ fn bound_bootstrap_selects_completion_contract_and_never_emits_reply_events() {
         assert!(bootstrap.contains("task context --id '9' --task-id '8' --execution-id 'run-7'"));
         assert!(bootstrap.contains("job/9/task/8/execution/run-7"));
         assert!(bootstrap.contains("task.started"));
-        assert!(bootstrap.contains("exactly once per Execution ID"));
-        assert!(bootstrap.contains("context-window reset/compaction or checkpoint recovery is not a new execution"));
-        assert!(bootstrap.contains("RUNNING means start accepted: do not publish again"));
+        assert!(prompt.system.contains("exactly once per Execution ID"));
+        assert!(prompt.system.contains("context-window reset/compaction"));
+        assert!(prompt.system.contains("RUNNING means start was accepted"));
         assert!(bootstrap.contains("task show --id '9' --task-id '8'"));
-        assert!(bootstrap.contains("not a normal initial-start step"));
-        assert!(bootstrap.contains("Stop on changed identity or terminal state"));
+        assert!(bootstrap.contains("Check startup uncertainty or verify terminal acceptance"));
+        assert!(prompt.system.contains("state is terminal, stop"));
         assert!(!bootstrap.contains("Start immediately:"));
         assert!(bootstrap.contains("task.failed"));
         assert!(bootstrap.contains(expected), "{}", bootstrap);

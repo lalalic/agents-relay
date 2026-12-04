@@ -172,3 +172,18 @@ via Shell and verify before reset. No additional prompt binding, runtime storage
 or periodic checkpoint is required. After context loss, recover from the fallback
 before repeating work. Isolated evaluations and unbound executions do not use it.
 Checkpoints are not completion receipts.
+
+
+### Provider-facing prompt preview
+
+Use the read-only production CLI `agents-relay prompt --eval-file CASE.json
+--profile neo --turn fresh` (or `--turn resume`, `--profile sol`).
+An eval case has `projectPath`, `agentName`, `taskInput`, and optional
+`projectRun: true` for DAG workers. A durable Task with an execution ID
+can instead use `--repo REPO --id JOB --task-id TASK`. Preview returns
+actual turn-encoded User/Developer text and byte counts without launching
+a Worker; resume may simulate a compatible thread when none is available.
+It does not test browser delivery or model compliance. Neo messages start
+with the Agent identity; native Codex retains separate developer instructions.
+Inline Contracts have one version-bound directory locator, with detailed
+checkpoint and review procedures loaded only as needed.

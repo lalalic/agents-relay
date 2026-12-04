@@ -200,6 +200,7 @@ pub fn validate_cli_options(args: &[String]) -> Result<(), String> {
         "--title",
         "--trust-domain",
         "--trust-domains",
+        "--turn",
         "--trust-isolated-model-events",
         "--trust-model-events",
         "--version",

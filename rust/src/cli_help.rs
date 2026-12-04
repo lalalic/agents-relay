@@ -123,6 +123,11 @@ Example:
   agents-relay prompt --id JOB --task-id TASK --adapter codex [--output FILE]
   agents-relay prompt --eval-file CASE.json --adapter codex [--prepare-harness] [--output FILE]
 
+Add --turn fresh|resume [--profile neo|sol] to a Task or eval inspection
+to preview the exact provider-facing User and Developer text. This is a
+read-only simulation; eval case projectRun:true previews a DAG worker.
+Without --profile a durable Task uses its recorded route.
+
 A detached --eval-file returns structured JSON with productionPrompt,
 evaluationPrompt and evaluationTransport from the SAME Prompt/Harness Builders.
 It never creates or changes a durable Job.

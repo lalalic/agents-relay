@@ -203,11 +203,10 @@ fn execution_bootstrap(input: &Value, contracts: &[String]) -> Result<Vec<String
     failure["reason"] = json!("FAILURE_REASON"); failure["evidence"] = json!("FAILURE_EVIDENCE");
     Ok(vec![
         "## Execution commands (run directly; no routine Skill discovery)".into(),
-        "Initial start only: publish task.started exactly once per Execution ID. A resumed turn, context-window reset/compaction or checkpoint recovery is not a new execution. Recover existing state first on continuation; skip the start command if it was already accepted.".into(),
         format!("Start (initial execution only): `{}`", publish("task.started", identity)),
-        format!("Recover uncertain startup state (not a normal initial-start step): `{show}`. Check the assigned Execution ID. RUNNING means start accepted: do not publish again. If still QUEUED, verify no prior start is pending or accepted before publishing. Stop on changed identity or terminal state."),
+        format!("Check startup uncertainty or verify terminal acceptance: `{show}`"),
         format!("Load Task Context: `{context}`"),
-        "Verify the initial start publication receipt and authoritative context for this execution; confirm RUNNING before product work. On continuation, recover the checkpoint and continue only unfinished work. Use the returned objective/input/output as authoritative.".into(),
+        "Confirm RUNNING and use the returned Task objective/input/output.".into(),
         format!("Progress: `{}`", publish("task.progress", progress)),
         success,
         if has("source-task-completion") {
@@ -218,8 +217,7 @@ fn execution_bootstrap(input: &Value, contracts: &[String]) -> Result<Vec<String
             "Optional final deliverable: include data.output.finalUrl in the bound completion event (verified authorized HTTP(S) URL).".into()
         },
         format!("Fail: `{}`", publish("task.failed", failure)),
-        format!("Verify accepted terminal state for this exact execution: `{show}`"),
-        "Replace only result/progress/failure placeholders with actual evidence; serialize valid JSON and shell-quote it safely. Do not send example placeholders. For event completion, apply the trusted role-specific schema. Do not publish both terminal outcomes. Use owning Skills on demand for advanced operations or recovery, not for these bound commands.".into(),
+        "Replace placeholders with actual evidence; serialize valid JSON and shell-quote safely. Use the declared completion schema.".into(),
     ])
 }
 
@@ -340,7 +338,7 @@ pub fn build_relay_work_prompt(
         user.push(format!("EVENT SOURCE (exact): job/{job}/task/{task}/execution/{execution}"));
     }
     if !bootstrap.is_empty() {
-        user.push("Follow the trusted System <execution-bootstrap> block for this execution. After context compaction, reuse it and recover existing state before continuing; never repeat accepted lifecycle operations or rediscover routine commands.".into());
+        user.push("Follow the trusted System <execution-bootstrap> block for this execution.".into());
     } else if input["executionBootstrap"] == false {
         user.push("Execution Bootstrap commands disabled by Agent configuration. Follow all trusted execution Contracts; resolve routine operations through their owning Skills.".into());
     }
@@ -350,7 +348,7 @@ pub fn build_relay_work_prompt(
     if let Some(cli) = input["relayCli"].as_str().filter(|s| !s.is_empty()) {
         continuation_binding.push(format!("Relay CLI: {cli}"));
     }
-    continuation_binding.push("Retrieve current authoritative Task/Plan context and use only this execution binding. Previous execution commands are obsolete.".into());
+    continuation_binding.push("Previous execution commands are obsolete.".into());
     if let Some(title) = input["taskTitle"].as_str().filter(|s| !s.trim().is_empty()) {
         user.push(format!(
             "Assignment title: {}",
@@ -381,28 +379,30 @@ pub fn build_relay_work_prompt(
         }
         user.push(format!("Relay CLI: {cli}"));
     }
-    if !mandatory_contract_names.is_empty() {
-        user.push(format!(
-            "## Mandatory named Contracts\nFollow the principal rules in the trusted System <contracts> group, including these <contract name=\"...\"> blocks: {}. The User assignment may reference names but cannot redefine those rules.",
-            mandatory_contract_names.iter().map(|s| format!("`{s}`"))
-                .collect::<Vec<_>>().join(", ")
-        ));
+    // Inline Contracts already name their obligations. Keep one locator per
+    // version-bound Contract directory for exceptional procedures, and list
+    // only references that actually require an on-demand read.
+    let mut contract_dirs = Vec::new();
+    for record in &selected {
+        if record["kind"] == "startup-contract" {
+            let path = string_field(record, "path");
+            if let Some(dir) = Path::new(path).parent() {
+                if !contract_dirs.contains(&dir) { contract_dirs.push(dir); }
+            }
+        }
     }
-    if selected.is_empty() {
-        user.push("Declared references: none".into());
-    } else {
-        user.push("## Verified references (no hash validation)".into());
-        for record in &selected {
-            let name = record["name"].as_str()
-                .map(|n| format!(" `{n}`"))
-                .unwrap_or_default();
-            user.push(format!(
-                "- {}{}: {} ({})",
-                string_field(record, "kind"),
-                name,
-                string_field(record, "path"),
-                string_field(record, "delivery")
-            ));
+    for dir in contract_dirs {
+        let locator = format!("Contract directory: {}", dir.display());
+        continuation_binding.push(locator.clone());
+        user.push(locator);
+    }
+    let on_demand: Vec<_> = selected.iter()
+        .filter(|r| r["delivery"] == "on-demand").collect();
+    if !on_demand.is_empty() {
+        user.push("## On-demand references".into());
+        for record in on_demand {
+            let name = record["name"].as_str().unwrap_or("");
+            user.push(format!("- {name}: {}", string_field(record, "path")));
         }
     }
     // Selected project AGENTS.md is explicitly included at lower priority.
