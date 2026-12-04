@@ -75,8 +75,19 @@ pub(crate) fn apply(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
+    // Only a managed Codex resume may take over a previous generation. The
+    // per-invocation nonce prevents subsequent requests in the same process
+    // from repeatedly taking over; the stable thread UUID binds ownership.
+    let takeover = if provider == "neo-local" && argv[index] == "resume" {
+        let thread = argv.get(argv.len().saturating_sub(2))
+            .filter(|id| crate::native_codex_thread::valid_thread_id(id))
+            .ok_or("Neo resume missing verified Codex thread")?;
+        format!(r#""x-neo-resume-token"="{}:{}","#, thread, crate::events::random_uuid())
+    } else {
+        String::new()
+    };
     let header = format!(
-        r#"model_providers.{provider}.http_headers={{"x-neo-enforcement-context"="{encoded}"}}"#
+        r#"model_providers.{provider}.http_headers={{{takeover}"x-neo-enforcement-context"="{encoded}"}}"#
     );
     // Resend the canonical execution snapshot on resume as well: the prior
     // ChatGPT thread may predate this builder, and bootstrap commands can bind
@@ -141,6 +152,11 @@ mod tests {
                 .iter()
                 .find(|a| a.contains("x-neo-enforcement-context"))
                 .unwrap();
+            if let Some(thread) = thread {
+                assert!(header.contains(&format!("x-neo-resume-token\"=\"{thread}:")));
+            } else {
+                assert!(!header.contains("x-neo-resume-token"));
+            }
             let encoded = header
                 .rsplit_once("=\"")
                 .unwrap()
