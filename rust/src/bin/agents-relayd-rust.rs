@@ -14,14 +14,91 @@ use std::{path::Path,sync::atomic::{AtomicBool,Ordering}};
 use std::os::fd::AsRawFd;
 static STOP:AtomicBool=AtomicBool::new(false);
 extern "C" fn stop_signal(_:libc::c_int){STOP.store(true,Ordering::Release);}
+/// Bootstrap a brand-new canonical Relay SQLite with the owner-defined
+/// unified schema; never overwrite, migrate or alias an existing store.
+fn init_new_live_store(args: &[String]) -> Result<(), String> {
+    if args.len() != 2 || args[0] != "--init-live-store" {
+        return Err(
+            "Store initialization requires exactly --init-live-store ABSOLUTE_STORES_DIR".into(),
+        );
+    }
+    let store = Path::new(&args[1]);
+    if !store.is_absolute() || !store.is_dir() || store.is_symlink() {
+        return Err("New Relay store must be an existing absolute non-symlink directory".into());
+    }
+    let exact = std::fs::canonicalize(store).map_err(|e| e.to_string())?;
+    let expected = agents_relay_rust2::relay_store::relay_store_directory();
+    if std::fs::canonicalize(&expected).ok().as_deref() != Some(exact.as_path()) {
+        return Err(
+            "Fresh SQLite initialization must target the configured production Relay store".into(),
+        );
+    }
+    if std::fs::read_dir(&exact)
+        .map_err(|e| e.to_string())?
+        .next()
+        .is_some()
+    {
+        return Err(
+            "Refusing to initialize nonempty Relay store; migrate existing jobs explicitly".into(),
+        );
+    }
+    let dbpath = agents_relay_rust2::relay_store_discovery::relay_unified_store_path(&exact);
+    if dbpath.exists() || dbpath.is_symlink() {
+        return Err("Refusing to replace an existing Relay SQLite database".into());
+    }
+    let parent = dbpath.parent().ok_or("Missing Relay database parent")?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let stage = parent.join(format!(".relay-init-{}-{nonce}.sqlite", std::process::id()));
+    let result = (|| -> Result<(), String> {
+        let db = rusqlite::Connection::open_with_flags(
+            &stage,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_CREATE,
+        )
+        .map_err(|e| e.to_string())?;
+        agents_relay_rust2::unified_relay_schema::migrate_unified_relay_schema(&db)?;
+        let integrity: String = db
+            .query_row("PRAGMA quick_check", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        if integrity != "ok" {
+            return Err("Fresh Relay database integrity check failed".into());
+        }
+        drop(db);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| e.to_string())?;
+        }
+        // Same-volume hard-link is atomic and will fail rather than overwrite
+        // another initializer's canonical database.
+        std::fs::hard_link(&stage, &dbpath)
+            .map_err(|e| format!("Cannot atomically install Relay SQLite: {e}"))?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&stage);
+    result?;
+    println!(
+        "Initialized fresh unified Relay SQLite at {}",
+        dbpath.display()
+    );
+    Ok(())
+}
 fn main(){
     let args=std::env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|a|a=="--init-live-store") {
+        if let Err(error)=init_new_live_store(&args){eprintln!("{error}");std::process::exit(1);}
+        return;
+    }
     if let Err(error)=agents_relay_rust2::cli_option_contract::validate_daemon_options(&args){
         eprintln!("{error}");
         std::process::exit(1);
     }
     if args.iter().any(|arg|matches!(arg.as_str(),"--help"|"-h")){
-        println!("agents-relayd-rust (native Relay daemon)\n  --live-store-dir /absolute/canonical/live/stores (exclusive writable production owner)\n  --isolated-store-dir /absolute/path/to/stores (read-only)\n  --shadow-live-store-dir /absolute/path/to/live/stores (strictly read-only, explicit opt-in)\n  --isolated-write-store-dir /absolute/path/to/stores (SQLite/Graph isolated mutations)\n  --event-history-api http://127.0.0.1:PORT/ (explicit read-only loopback Events Bus history, write mode only)\n  --trust-isolated-model-events (opt-in caller-owned loopback events as Graph-verified Worker ingress)\n  --isolated-nats-url nats://127.0.0.1:PORT/ (optional caller-owned isolated NATS subscriber, requires trust flag)\n  --isolated-nats-token-file /absolute/path/to/store/token (0600 isolated loopback authentication only)\n  --model-nats-url nats://127.0.0.1:PORT/ (explicit live NATS)\n  --model-nats-token-file /absolute/path/to/store/token\n  --trust-model-events (explicit Graph-fenced ingress)\n  --port N\n  --interval MS\nLive mode requires Node stopped and exclusive SQLite ownership. No Node fallback.");
+        println!("agents-relayd-rust (native Relay daemon)\n  --init-live-store /absolute/canonical/live/stores (one-time fresh unified SQLite initialization; never overwrites data)
+  --live-store-dir /absolute/canonical/live/stores (exclusive writable production owner)\n  --isolated-store-dir /absolute/path/to/stores (read-only)\n  --shadow-live-store-dir /absolute/path/to/live/stores (strictly read-only, explicit opt-in)\n  --isolated-write-store-dir /absolute/path/to/stores (SQLite/Graph isolated mutations)\n  --event-history-api http://127.0.0.1:PORT/ (explicit read-only loopback Events Bus history, write mode only)\n  --trust-isolated-model-events (opt-in caller-owned loopback events as Graph-verified Worker ingress)\n  --isolated-nats-url nats://127.0.0.1:PORT/ (optional caller-owned isolated NATS subscriber, requires trust flag)\n  --isolated-nats-token-file /absolute/path/to/store/token (0600 isolated loopback authentication only)\n  --model-nats-url nats://127.0.0.1:PORT/ (explicit live NATS)\n  --model-nats-token-file /absolute/path/to/store/token\n  --trust-model-events (explicit Graph-fenced ingress)\n  --port N\n  --interval MS\nLive mode requires Node stopped and exclusive SQLite ownership. No Node fallback.");
         return;
     }
     if args.first().is_some_and(|a|a=="--version"){

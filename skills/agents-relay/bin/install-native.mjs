@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const version = 'v2.0.287';
-const universalDigest = '1fb02a06263fabab4da5768caf4ef962809e26cb0e1c1e58846726b00eca4e17';
+const version = 'v2.0.288';
+const universalDigest = 'b98579d7d05d218b8ff5bad6d54332b50ff30aa01a122e71881aae882fed64d6';
 export function nativeAsset(platform=process.platform, arch=process.arch) {
   if (platform!=='darwin' || !['x64','arm64'].includes(arch)) {
     throw new Error(`Unsupported Relay native target ${platform}/${arch}`);
@@ -36,9 +36,17 @@ function exists(file){try{fs.lstatSync(file);return true;}catch{return false;}}
 /** Download once to a user-local versioned prefix; never replace custom launchers. */
 export function ensureNativeRelay({home=os.homedir(),env=process.env,platform=process.platform,arch=process.arch}={}) {
   const daemonExisting=which('agents-relayd',env), cliExisting=which('agents-relay',env);
-  if(isValid(daemonExisting)&&isValid(cliExisting)) return {daemon:daemonExisting,cli:cliExisting,reused:true};
-  const asset=nativeAsset(platform,arch);
   const versions=path.join(home,'.local/share/agents-relay/native');
+  const target=path.join(versions,`${version}-macos-universal`);
+  const validOld=isValid(daemonExisting)&&isValid(cliExisting);
+  const expectedPrefix=target+path.sep;
+  const existingInCurrent=validOld && [daemonExisting,cliExisting].every(p=>
+    fs.realpathSync(p).startsWith(expectedPrefix));
+  if(existingInCurrent) return {daemon:daemonExisting,cli:cliExisting,reused:true};
+  const external=validOld && [daemonExisting,cliExisting].every(p=>
+    !fs.realpathSync(p).startsWith(versions+path.sep));
+  if(external) return {daemon:daemonExisting,cli:cliExisting,reused:true};
+  const asset=nativeAsset(platform,arch);
   const binDir=path.join(home,'.local/bin');
   for(const name of ['agents-relay','agents-relayd']) {
     const launcher=path.join(binDir,name);
@@ -48,7 +56,6 @@ export function ensureNativeRelay({home=os.homedir(),env=process.env,platform=pr
     const resolved=path.resolve(binDir,fs.readlinkSync(launcher));
     if(!resolved.startsWith(versions+path.sep))throw new Error(`Custom ${name} launcher exists; preserving ${launcher}`);
   }
-  const target=path.join(versions,`${version}-macos-universal`);
   const daemon=path.join(target,'bin/agents-relayd-rust'),cli=path.join(target,'bin/agents-relay-rust');
   fs.mkdirSync(versions,{recursive:true,mode:0o700});
   if(!isValid(daemon)||!isValid(cli)){
@@ -64,7 +71,7 @@ export function ensureNativeRelay({home=os.homedir(),env=process.env,platform=pr
       mounted=true;
       const output=path.join(stage,'package');
       fs.mkdirSync(output);
-      for(const directory of ['agents','workflow','skills']) {
+      for(const directory of ['agents','workflow','skills','dashboard']) {
         if(!fs.statSync(path.join(mount,directory)).isDirectory())throw new Error(`Relay asset directory ${directory} missing`);
         fs.cpSync(path.join(mount,directory),path.join(output,directory),{recursive:true});
       }

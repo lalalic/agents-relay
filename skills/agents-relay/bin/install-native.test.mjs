@@ -7,9 +7,9 @@ import path from 'node:path';
 
 test('verify universal notarized distribution pin',()=>{
   const intel=nativeAsset('darwin','x64'),arm=nativeAsset('darwin','arm64');
-  assert.equal(intel.sha256,'1fb02a06263fabab4da5768caf4ef962809e26cb0e1c1e58846726b00eca4e17');
+  assert.equal(intel.sha256,'b98579d7d05d218b8ff5bad6d54332b50ff30aa01a122e71881aae882fed64d6');
   assert.equal(arm.sha256,intel.sha256);
-  assert.equal(intel.file,'agents-relay-v2.0.287-macos-universal.dmg');
+  assert.equal(intel.file,'agents-relay-v2.0.288-macos-universal.dmg');
   assert.ok(intel.url.endsWith(intel.file));
   assert.throws(()=>nativeAsset('win32','x64'),/Unsupported/);
 });

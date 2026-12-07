@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import {spawnSync} from 'node:child_process';
+import fs from 'node:fs';
+import {join} from 'node:path';
 import {basename} from 'node:path';
 import {ensureNativeRelay} from './install-native.mjs';
 const skill="agents-relay";
@@ -24,7 +26,16 @@ const configured=(binary,args,live)=>{
   return binaryMatches&&JSON.stringify(actual.slice(0,expected.length))===JSON.stringify(expected);
 };
 try {
- if(action==='setup') ensureNativeRelay();
+ if(action==='setup') {
+   ensureNativeRelay();
+   const stores=join(home,'.agents-relay/stores');
+   fs.mkdirSync(stores,{recursive:true,mode:0o700});
+   const sqlite=join(home,'.agents-relay/relay.sqlite');
+   if(!fs.existsSync(sqlite)) {
+     const native=spawnSync('agents-relayd',['--init-live-store',stores],{encoding:'utf8'});
+     if(native.error||native.status!==0) throw new Error('Failed fresh Relay SQLite initialization: '+String(native.stderr||native.error?.message).slice(0,250));
+   }
+ }
  const pm2=JSON.parse(run('pm2',['jlist']));
  const report=[];
  for(const [service,binary,args] of definitions){
