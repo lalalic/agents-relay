@@ -5,7 +5,7 @@ description: Use Agents Relay for durable multi-step or multi-agent work that ne
 
 # Agents Relay
 
-Relay owns durable Jobs and Tasks; do one-shot work directly. On Neo Master, use the deployed **native Rust** commands `agents-relay` and `agents-relayd`. Build from `rust/Cargo.toml`; the live PM2 daemon and CLI must use the same Rust revision. There is no Node/npm Relay backend or `dist/cli.js`.
+Relay owns durable Jobs and Tasks; do one-shot work directly. On Neo Master, use the deployed **native Rust** commands `agents-relay` and `agents-relayd`. Build from `rust/Cargo.toml`; the live PM2 daemon and CLI must use the same Rust revision. There is no Node/npm Relay backend or `dist/cli.js`. For fresh macOS installs, `bin/services.mjs setup` provisions the signed-version pinned native Relay CLI and daemon from the independent GitHub release into the user's local bin directory with SHA-256 verification, before registering the Skill-owned PM2 service. No Homebrew, compiler, or Neo source checkout is required.
 
 ## Capability tree
 

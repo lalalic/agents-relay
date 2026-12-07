@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {spawnSync} from 'node:child_process';
 import {basename} from 'node:path';
+import {ensureNativeRelay} from './install-native.mjs';
 const skill="agents-relay";
 const definitions=[["daemon", "agents-relayd", ["--live-store-dir", "__HOME__/.agents-relay/stores", "--port", "8787", "--concurrency", "4", "--interval", "300000"]]];
 const home=process.env.HOME||'';
@@ -23,6 +24,7 @@ const configured=(binary,args,live)=>{
   return binaryMatches&&JSON.stringify(actual.slice(0,expected.length))===JSON.stringify(expected);
 };
 try {
+ if(action==='setup') ensureNativeRelay();
  const pm2=JSON.parse(run('pm2',['jlist']));
  const report=[];
  for(const [service,binary,args] of definitions){
