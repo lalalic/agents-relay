@@ -1,7 +1,9 @@
 // Direct port of src/decision.ts: caller-owned fallback/choice contract.
 // Pure parsing and mode semantics are exact; transports are injected adapters.
 use serde_json::{json, Map, Value};
-use std::{collections::HashSet, fs, future::Future, io::Read, path::Path, time::Instant};
+use sha2::{Digest,Sha256};
+use std::{collections::HashSet, fs, future::Future, io::Read, path::Path,
+    sync::{Mutex,OnceLock}, time::{Duration,Instant}};
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
@@ -115,7 +117,7 @@ fn managed_decision_config() -> Option<(String, String)> {
         // Optional owner-provided managed configuration. Standalone installations
         // have no config and therefore stay on deterministic code routing.
         let home = std::env::var("HOME").ok()?;
-        let file = Path::new(&home).join(".config/agents-relay/neo-managed-decision.json");
+        let file = Path::new(&home).join(".agents-relay/managed-decision.json");
         let metadata = fs::symlink_metadata(&file).ok()?;
         if !metadata.is_file() || metadata.file_type().is_symlink() { return None; }
         let value: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
@@ -125,23 +127,23 @@ fn managed_decision_config() -> Option<(String, String)> {
     if !endpoint.starts_with("https://") || !endpoint.ends_with("/decisions") || endpoint.contains('@') || endpoint.contains('?') || endpoint.contains('#') {
         return None;
     }
-    let metadata = fs::symlink_metadata(&token_file).ok()?;
-    if !metadata.is_file() || metadata.file_type().is_symlink() {
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o077 != 0 {
-            return None;
+    // A configured Neo identity environment variable takes precedence. The
+    // default remains a private Neo-owned file for GUI and service runtimes.
+    let token = if let Ok(value) = std::env::var("NEO_API_KEY") {
+        value
+    } else {
+        let metadata = fs::symlink_metadata(&token_file).ok()?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() { return None; }
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o077 != 0 { return None; }
         }
-    }
-    let token = fs::read_to_string(token_file).ok()?;
-    let token = token.trim();
-    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        fs::read_to_string(&token_file).ok()?.trim().to_owned()
+    };
+    if token.len()!=64 || !token.bytes().all(|b|b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
         return None;
     }
-    Some((endpoint, token.to_owned()))
+    Some((endpoint, token))
 }
 pub fn laya_args_from_env(raw: Option<&str>) -> Result<Vec<String>, String> {
     let Some(raw) = raw.filter(|s| !s.is_empty()) else {
@@ -207,6 +209,41 @@ where
         Err(error) => Ok(json!({"choice":deterministic,"evidence":{
             "mode":mode,"engine":engine,"fallback":true,"error":error}})),
     }
+}
+
+// Only the Neo API identity is durable. The Worker issues a one-hour,
+// scoped bearer; cached session tokens are process-local and never written.
+fn managed_access_token(endpoint: &str, neo_key: &str, timeout_ms: u64) -> Result<String,String> {
+    static CACHE: OnceLock<Mutex<Option<(String,String,Instant)>>> = OnceLock::new();
+    let fingerprint = format!("{:x}", Sha256::digest(format!("{endpoint}:{neo_key}").as_bytes()));
+    let cache = CACHE.get_or_init(||Mutex::new(None));
+    {
+        let held = cache.lock().map_err(|_|"Decision session cache unavailable")?;
+        if let Some((identity,token,expires)) = held.as_ref() {
+            if identity==&fingerprint && *expires>Instant::now() {return Ok(token.clone());}
+        }
+    }
+    let url = endpoint.strip_suffix("/decisions")
+        .ok_or("Invalid Decision Service endpoint")?.to_owned()+"/token";
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_millis(timeout_ms))).build();
+    let agent = ureq::Agent::new_with_config(config);
+    let mut response = agent.post(&url)
+        .header("Authorization", &format!("Bearer {neo_key}"))
+        .header("X-Neo-Decision-Scope", "relay")
+        .send_json(serde_json::json!({}))
+        .map_err(|_|"Decision session exchange failed")?;
+    if response.status().as_u16()!=200 {return Err("Decision session denied".into());}
+    let result:Value = serde_json::from_str(&response.body_mut().read_to_string()
+        .map_err(|_|"Decision session response unreadable")?)
+        .map_err(|_|"Decision session response invalid")?;
+    let token = result["access_token"].as_str().ok_or("Missing decision access token")?;
+    let ttl = result["expires_in"].as_u64().unwrap_or(0);
+    if !token.starts_with("v1.")||token.len()>1024||!(60..=3600).contains(&ttl)
+        ||result["scope"]!="relay" {return Err("Invalid decision session".into());}
+    *cache.lock().map_err(|_|"Decision session cache unavailable")? =
+        Some((fingerprint,token.to_owned(),Instant::now()+Duration::from_secs(ttl-60)));
+    Ok(token.to_owned())
 }
 
 #[derive(Clone, Debug, Default)]
@@ -310,13 +347,14 @@ impl JevDecisionEngine {
     pub fn decide(&self, request: &Value, contract: &Value) -> Result<Value, String> {
         self.decide_with_fetcher(request, contract, |endpoint, key, body, timeout_ms| {
             use std::time::Duration;
+            let access = managed_access_token(endpoint, key, timeout_ms)?;
             let config = ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_millis(timeout_ms)))
                 .build();
             let agent = ureq::Agent::new_with_config(config);
             let response = agent
                 .post(endpoint)
-                .header("Authorization", &format!("Bearer {key}"))
+                .header("Authorization", &format!("Bearer {access}"))
                 .header("Content-Type", "application/json")
                 .header("X-Neo-Decision-Scope", "relay")
                 .send_json(body);

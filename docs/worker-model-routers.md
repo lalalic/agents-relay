@@ -20,17 +20,21 @@ tool effects fail closed.
 
 ### Optional managed decision provider
 
-Relay never uses a personal OpenRouter API key. By default `decisionMode=off`
-and all eligible-route decisions are deterministic. A parent product can opt in
-without changing Relay's implementation or storing provider secrets:
+Standalone Relay defaults to code routing without external credentials. A Neo
+installation opts in through `~/.agents-relay/managed-decision.json`:
 
-- Set `AGENTS_RELAY_DECISION_ENDPOINT=https://<host>/decision/v1/decisions`
-  and `AGENTS_RELAY_DECISION_TOKEN_FILE` to an owner-readable 0600 token file,
-  **or** provide `~/.config/agents-relay/neo-managed-decision.json` with
-  `{"endpoint":"https://<host>/decision/v1/decisions","tokenFile":"/private/token/file"}`.
-- Neo.app writes this configuration only after finding its provisioned
-  installation credential. No credential or no provider configuration means
-  deterministic code selection, not public anonymous inference.
-- Requests use `X-Neo-Decision-Scope: relay`; the provider pins its model and
-  enforces per-installation authorization and quotas. A managed provider outage
-  yields the existing deterministic fallback.
+```json
+{"endpoint":"https://api.qili2.com/decision/v1/decisions","tokenFile":"/home/user/.neo/data/identity/api-key"}
+```
+
+Neo.app creates this file from an **already registered** Neo installation
+identity. The bearer `NEO_API_KEY` environment variable overrides the local
+identity file if explicitly provided. A managed provider can alternatively set
+`AGENTS_RELAY_DECISION_ENDPOINT` and `AGENTS_RELAY_DECISION_TOKEN_FILE`.
+Configuration without a valid credential fails closed to deterministic routing.
+
+The relay client calls `/decision/v1/token` with its Neo installation key and
+`X-Neo-Decision-Scope: relay`, caches the one-hour scoped token in memory and
+sends only that scoped token to `/decisions`. Server revocation applies even to
+previously minted access tokens. No direct OpenRouter API key is accepted.
+Hard constraints and fallback remain owned by the Relay Routing Engine.
