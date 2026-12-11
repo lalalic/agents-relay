@@ -38,3 +38,22 @@ The relay client calls `/decision/v1/token` with its Neo installation key and
 sends only that scoped token to `/decisions`. Server revocation applies even to
 previously minted access tokens. No direct OpenRouter API key is accepted.
 Hard constraints and fallback remain owned by the Relay Routing Engine.
+
+### Relay configuration home
+
+Relay-owned configuration files live under `~/.agents-relay/`:
+
+- `managed-decision.json` — optional Neo-managed provider URL and Neo-owned
+  installation key **path**, not the key material.
+- `execution-router-rules.md` — optional natural language routing preferences.
+- `routing-policy.json` — optional hard routing policy; absent means defaults.
+- `secrets/github-app.{json,env,pem}` — protected GitHub App credentials.
+- `github-webhook-secret` — existing 0600 webhook credential.
+
+`node scripts/migrate-config-home.mjs` moves previous
+`~/.config/agents-relay/` credential files into private
+`~/.agents-relay/secrets/` and leaves compatibility symlinks for external
+readers. It archives an obsolete legacy Decision config without replacing the
+currently active one. This migration is idempotent and refuses to overwrite
+conflicting or exposed credentials. Live release state remains in SQLite and
+installed package paths; the separate Codex profile directory belongs to Codex.
