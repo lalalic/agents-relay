@@ -79,9 +79,11 @@ fn standalone_binary_uses_canonical_profile_discovery_without_daemon_or_store() 
     })));
     assert_eq!(r["routing"]["profile"], "quality");
     assert_eq!(r["routing"]["model"], "stronger");
-    assert_eq!(r["routing"]["decisionEvidence"]["bypassed"], true);
+    assert_eq!(r["routing"]["decisionEvidence"]["mode"], "off");
+    assert_eq!(r["routing"]["decisionEvidence"]["fallback"], true);
     let r = result(f.invoke(&json!({"routingPreferences":{"profile":"quality"}})));
     assert_eq!(r["routing"]["profile"], "quality");
+    assert_eq!(r["routing"]["decisionEvidence"]["mode"], "off");
     assert_eq!(r["routing"]["decisionEvidence"]["fallback"], true);
 }
 #[test]
@@ -114,5 +116,5 @@ fn native_help_mentions_canonical_router() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("same native Execution Router"));
     assert!(text.contains("routingInstruction"));
-    assert!(text.contains("No Job, daemon or SQLite access"));
+    assert!(text.contains("no Job creation, SQLite mutation or model execution"));
 }

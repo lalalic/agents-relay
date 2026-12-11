@@ -83,7 +83,7 @@ pub fn runtime(args:&[String],paths:RuntimePaths)->Result<RuntimeReconciler,Stri
             RuntimePlanner::Agent(_)=>json!({"kind":"AgentObjectivePlanner","command":model})},
         "reviewer":reviewer,
         "executionContextRoots":roots,"decisionMode":decision_mode(),
-        "decisionEngine":{"name":"openrouter-jev"},
+        "decisionEngine":{"name":if decision_mode()=="active" {"managed-jev"}else{"code"}},
     });
     let reconciler=Reconciler::new(paths.graph,paths.store,paths.profile,
         paths.policy,paths.rules,configured.clone());

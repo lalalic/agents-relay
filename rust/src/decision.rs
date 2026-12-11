@@ -93,7 +93,55 @@ pub fn parse_choice_decision(raw: &Value, contract: &Value) -> Result<Value, Str
     Ok(response)
 }
 pub fn decision_mode() -> &'static str {
-    "active"
+    // Generic Relay is deterministic by default. The parent application may
+    // explicitly opt in to a managed decision provider without giving Relay
+    // any provider account key or a Neo-specific domain dependency.
+    if managed_decision_config().is_some() {
+        "active"
+    } else {
+        "off"
+    }
+}
+
+fn managed_decision_config() -> Option<(String, String)> {
+    let explicit = std::env::var("AGENTS_RELAY_DECISION_ENDPOINT").ok()
+        .zip(std::env::var("AGENTS_RELAY_DECISION_TOKEN_FILE").ok());
+    let (endpoint, token_file) = if let Some(explicit) = explicit {
+        explicit
+    } else if std::env::var_os("AGENTS_RELAY_DECISION_ENDPOINT").is_some()
+        || std::env::var_os("AGENTS_RELAY_DECISION_TOKEN_FILE").is_some() {
+        return None; // Partially configured environment must fail closed.
+    } else {
+        // Optional owner-provided managed configuration. Standalone installations
+        // have no config and therefore stay on deterministic code routing.
+        let home = std::env::var("HOME").ok()?;
+        let file = Path::new(&home).join(".config/agents-relay/neo-managed-decision.json");
+        let metadata = fs::symlink_metadata(&file).ok()?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() { return None; }
+        let value: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+        (value["endpoint"].as_str()?.to_owned(), value["tokenFile"].as_str()?.to_owned())
+    };
+    // Managed inference must use HTTPS; reject local/plaintext credentials.
+    if !endpoint.starts_with("https://") || !endpoint.ends_with("/decisions") || endpoint.contains('@') || endpoint.contains('?') || endpoint.contains('#') {
+        return None;
+    }
+    let metadata = fs::symlink_metadata(&token_file).ok()?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return None;
+        }
+    }
+    let token = fs::read_to_string(token_file).ok()?;
+    let token = token.trim();
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((endpoint, token.to_owned()))
 }
 pub fn laya_args_from_env(raw: Option<&str>) -> Result<Vec<String>, String> {
     let Some(raw) = raw.filter(|s| !s.is_empty()) else {
@@ -239,15 +287,8 @@ impl JevDecisionEngine {
         mut fetch: impl FnMut(&str, &str, &Value, u64) -> Result<(u16, Value), String>,
     ) -> Result<Value, String> {
         validate_decision_request(request, contract)?;
-        let key = self
-            .options
-            .api_key
-            .as_deref()
-            .map(str::to_owned)
-            .or_else(|| std::env::var("OPENROUTER_API_KEY").ok());
-        let Some(key) = key.filter(|key| !key.is_empty()) else {
-            return Err("OPENROUTER_API_KEY is required for Jev".into());
-        };
+        let (endpoint, key) =
+            managed_decision_config().ok_or("Managed Decision Service not configured")?;
         let body = Self::request_body(
             request,
             contract,
@@ -255,10 +296,7 @@ impl JevDecisionEngine {
         )?;
         let start = Instant::now();
         let (status, raw) = fetch(
-            self.options
-                .endpoint
-                .as_deref()
-                .unwrap_or("https://openrouter.ai/api/alpha/decisions"),
+            self.options.endpoint.as_deref().unwrap_or(&endpoint),
             &key,
             &body,
             self.options.timeout_ms.unwrap_or(12_000),
@@ -280,6 +318,7 @@ impl JevDecisionEngine {
                 .post(endpoint)
                 .header("Authorization", &format!("Bearer {key}"))
                 .header("Content-Type", "application/json")
+                .header("X-Neo-Decision-Scope", "relay")
                 .send_json(body);
             match response {
                 Ok(mut response) => {
