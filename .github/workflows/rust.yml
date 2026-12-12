@@ -44,7 +44,7 @@ jobs:
           # This test-only override cannot affect production binaries.
           export AGENTS_RELAY_TEST_SUPERVISOR="$PWD/target/debug/owned-process-supervisor"
           test -x "$AGENTS_RELAY_TEST_SUPERVISOR"
-          cargo test --locked --lib
+          cargo test --locked --features ci-supervisor-fixture --lib
       - name: Durable SQLite and Dashboard regressions
         working-directory: rust
         run: |
@@ -52,4 +52,6 @@ jobs:
           # Use the runtime provisioned by actions/setup-node on CI.
           export AGENTS_RELAY_SCRIPT_NODE="$(command -v node)"
           test -x "$AGENTS_RELAY_SCRIPT_NODE"
-          cargo test --locked --test native_sqlite_write_host --test native_dashboard_pwa
+          export AGENTS_RELAY_TEST_SUPERVISOR="$PWD/target/debug/owned-process-supervisor"
+          test -x "$AGENTS_RELAY_TEST_SUPERVISOR"
+          cargo test --locked --features ci-supervisor-fixture --test native_sqlite_write_host --test native_dashboard_pwa

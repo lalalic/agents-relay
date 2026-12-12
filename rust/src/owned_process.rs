@@ -343,7 +343,7 @@ impl OwnedProcessManager {
                 // target/debug/build subtree instead of target/debug/deps.
                 // CI supplies this exact trusted test helper path. Release
                 // binaries keep their existing package-relative discovery.
-                #[cfg(test)]
+                #[cfg(any(test, feature = "ci-supervisor-fixture"))]
                 if let Some(path) = std::env::var_os("AGENTS_RELAY_TEST_SUPERVISOR") {
                     return PathBuf::from(path);
                 }
