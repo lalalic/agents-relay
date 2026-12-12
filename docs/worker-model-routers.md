@@ -18,6 +18,44 @@ only confirmed no-tool-effect failures. All routes still pass the existing
 Router's constraints, profile allowlists and health gates. Unknown or pending
 tool effects fail closed.
 
+### Detached CLI live E2E (explicit, no Relay Job)
+
+The native `agents-relay route` command is the supported standalone
+Execution Router ingress; it does not create a Job, execute a model, or
+write a Decision Audit. A managed Jev 429 is **not** a successful Jev
+selection; routing falls back to an eligible deterministic route. The
+same hard eligibility still applies to every fallback.
+
+On a host with the configured `neo` and `zai` Codex profiles and a
+running Relay daemon, run the bounded acceptance script:
+
+```sh
+node scripts/verify-route-cli-e2e.mjs
+# Opt-in only: execute one real Z.ai model request and record correlated
+# Decision Audit + terminal outcome in a disposable, isolated store.
+node scripts/verify-route-cli-e2e.mjs --infer
+# Exercise a newly compiled binary without activating it or restarting Relay:
+AGENTS_RELAY_CLI_BIN="$PWD/rust/target/debug/agents-relay-rust" node scripts/verify-route-cli-e2e.mjs --infer
+```
+
+The default script exercises file/stdin CLI ingress, advisory preferences,
+hard profile eligibility, route exclusion, invalid identifiers, fallback,
+read-only audit behavior and unchanged live Job count. It always sets a
+new isolated `AGENTS_RELAY_STORE_DIR` for its child CLI processes and
+cleans it after completion; no production SQLite records are created.
+`--infer` additionally makes an external provider request, so run it
+only when the caller authorizes that transfer/cost. The script asserts an
+exact response, two matching audit receipts, no prompt/output in audit,
+and no new Job. This is live CLI verification, not production Managed
+Jev inference certification; a quota-exhausted Jev remains a separate gate.
+
+Rust CI now compiles `owned-process-supervisor` before any lib tests
+that spawn Git child processes and supplies the absolute trusted Node path
+for Script integration tests. Tests that simulate an active Decision Engine
+explicitly inject test-only mode instead of depending on a personal
+`~/.agents-relay/managed-decision.json` credential. Production still
+uses `decision_mode()` and the same `QILI_API_KEY` precedence rules.
+
 ### Optional managed decision provider
 
 Standalone Relay defaults to code routing without external credentials. A Neo

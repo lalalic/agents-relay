@@ -2456,8 +2456,9 @@ mod source_checkout_regression_tests {
                 "createdAt":stamp,"updatedAt":stamp}]});
         let store=SQLiteRelayStore::open(&db,Some("724")).unwrap();
         store.save_job(&job).unwrap();
-        assert!(crate::git_delivery::started_source_baseline(&job,"2264")
-            .unwrap_err().contains("source branch"));
+        let missing_source=crate::git_delivery::started_source_baseline(&job,"2264")
+            .unwrap_err();
+        assert!(missing_source.contains("source branch"),"{missing_source}");
         let mut host=IsolatedSQLiteWriteHost::new(config.clone());
         let (ready,worktree)=host.prepare_model_execution_checkout(
             "724",&job,"2264").unwrap();

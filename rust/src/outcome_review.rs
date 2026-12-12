@@ -452,7 +452,7 @@ mod tests {
                 request["excludedRoutes"]=json!(excluded);
                 assert_eq!(request["modelPreference"],json!({
                     "model":"zai/glm-5.3-flash","reasoning":"high"}));
-                crate::cli_route::route_with(&request,
+                crate::cli_route::route_with_active(&request,
                     &[crate::worker_routing::native_codex_worker()],
                     &home,&root.join("routing-policy.json"),&root.join("rules.md"),
                     |_,contract|{

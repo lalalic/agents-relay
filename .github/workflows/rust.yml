@@ -31,10 +31,19 @@ jobs:
           test -f rust/src/bin/agents-relayd-rust.rs
       - name: Compile native CLI and daemon
         working-directory: rust
-        run: cargo check --locked --bins
+        run: |
+          cargo check --locked --bins
+          # Native integration tests spawn this real supervisor executable.
+          # cargo check emits metadata only, not a runnable test helper.
+          cargo build --locked --bin owned-process-supervisor
       - name: Native library regressions
         working-directory: rust
         run: cargo test --locked --lib
       - name: Durable SQLite and Dashboard regressions
         working-directory: rust
-        run: cargo test --locked --test native_sqlite_write_host --test native_dashboard_pwa
+        run: |
+          # Script actions accept an explicit, absolute trusted Node binary.
+          # Use the runtime provisioned by actions/setup-node on CI.
+          export AGENTS_RELAY_SCRIPT_NODE="$(command -v node)"
+          test -x "$AGENTS_RELAY_SCRIPT_NODE"
+          cargo test --locked --test native_sqlite_write_host --test native_dashboard_pwa

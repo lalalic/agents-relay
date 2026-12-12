@@ -195,15 +195,34 @@ pub(crate) fn route_with(
     rules_path: &Path,
     decide: impl FnOnce(&Value, &Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    route_with_audit(input,workers,profile_home,policy_path,rules_path,None,decide)
+    route_with_audit(input,workers,profile_home,policy_path,rules_path,None,None,decide)
+}
+
+/// Use a synthetic managed-engine decision mode for isolated tests. This
+/// must never read a real token or use process-wide environment overrides.
+#[cfg(test)]
+pub(crate) fn route_with_active(
+    input: &Value,
+    workers: &[Value],
+    profile_home: &Path,
+    policy_path: &Path,
+    rules_path: &Path,
+    decide: impl FnOnce(&Value, &Value) -> Result<Value, String>,
+) -> Result<Value, String> {
+    route_with_audit(input,workers,profile_home,policy_path,rules_path,None,Some("active"),decide)
 }
 
 fn route_with_audit(
     input:&Value,workers:&[Value],profile_home:&Path,policy_path:&Path,rules_path:&Path,
-    audit:Option<(&Path,&str)>,
+    audit:Option<(&Path,&str)>,decision_mode_override:Option<&str>,
     decide:impl FnOnce(&Value,&Value)->Result<Value,String>,
 )->Result<Value,String>{
     let (requirements,mut opts,recent)=options(input)?;
+    // The mocked active decision path must not depend on whether CI's HOME
+    // contains a real Managed Decision credential. Production passes None.
+    if let Some(mode)=decision_mode_override{
+        opts["decisionMode"]=json!(mode);
+    }
     opts["recordDecisionAudit"]=json!(audit.is_some());
     let mut routed=select_execution_route_with(
         workers,&requirements,&opts,profile_home,policy_path,rules_path,
@@ -278,7 +297,7 @@ fn run_internal(args:&[String],stdin:Option<&str>,inference_id:Option<&str>)->Re
     route_with_audit(
         &input,&[native_codex_worker()],&default_codex_home(),
         &home.join(".agents-relay/routing-policy.json"),Path::new(&rules),
-        inference_id.map(|id|(store.as_path(),id)),
+        inference_id.map(|id|(store.as_path(),id)),None,
         |request, contract| execution_decision_engine().decide(request, contract),
     )
 }
@@ -357,6 +376,14 @@ mod tests {
                 decide,
             )
         }
+        fn route_active(
+            &self,
+            input: &Value,
+            decide: impl FnOnce(&Value, &Value) -> Result<Value, String>,
+        ) -> Result<Value, String> {
+            route_with_active(input,&[native_codex_worker()],&self.0,
+                &self.0.join("policy.json"),&self.0.join("rules.md"),decide)
+        }
     }
     impl Drop for Fixture {
         fn drop(&mut self) {
@@ -373,7 +400,7 @@ mod tests {
         let path=crate::decision_audit::audit_path(&store);
         assert!(!path.exists());
         let executed=route_with_audit(&request,&[native_codex_worker()],&f.0,
-            &f.0.join("policy.json"),&f.0.join("rules.md"),Some((&store,"inference-fixture")),choose).unwrap();
+            &f.0.join("policy.json"),&f.0.join("rules.md"),Some((&store,"inference-fixture")),None,choose).unwrap();
         assert_eq!(inspected["routing"]["model"],executed["routing"]["model"]);
         let records=crate::decision_audit::JsonlDecisionAuditStore::new(path).read();
         assert_eq!(records.len(),1);
@@ -484,7 +511,7 @@ mod tests {
         let f=Fixture::new();
         let request=json!({"taskFacts":{"role":"reviewer"},
             "modelPreference":{"model":"openai/base","reasoning":"low"}});
-        let out=f.route(&request,|_,contract|{
+        let out=f.route_active(&request,|_,contract|{
             let question=contract["question"].as_str().unwrap();
             assert!(question.contains("Prefer model: openai/base"));
             assert!(question.contains("Prefer reasoning: low"));
@@ -504,7 +531,7 @@ mod tests {
     fn same_worker_router_applies_global_job_and_caller_instructions() {
         let f = Fixture::new();
         let out = f
-            .route(&input(), |req, contract| {
+            .route_active(&input(), |req, contract| {
                 assert_eq!(req["facts"]["task_capabilities"], json!(["vision"]));
                 assert_eq!(
                     req["facts"]["job_routing_preferences"],
