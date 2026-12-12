@@ -1,9 +1,7 @@
 // Direct port of src/decision.ts: caller-owned fallback/choice contract.
 // Pure parsing and mode semantics are exact; transports are injected adapters.
 use serde_json::{json, Map, Value};
-use sha2::{Digest,Sha256};
-use std::{collections::HashSet, fs, future::Future, io::Read, path::Path,
-    sync::{Mutex,OnceLock}, time::{Duration,Instant}};
+use std::{collections::HashSet, fs, future::Future, io::Read, path::Path, time::Instant};
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
@@ -211,41 +209,6 @@ where
     }
 }
 
-// Only the Neo API identity is durable. The Worker issues a one-hour,
-// scoped bearer; cached session tokens are process-local and never written.
-fn managed_access_token(endpoint: &str, neo_key: &str, timeout_ms: u64) -> Result<String,String> {
-    static CACHE: OnceLock<Mutex<Option<(String,String,Instant)>>> = OnceLock::new();
-    let fingerprint = format!("{:x}", Sha256::digest(format!("{endpoint}:{neo_key}").as_bytes()));
-    let cache = CACHE.get_or_init(||Mutex::new(None));
-    {
-        let held = cache.lock().map_err(|_|"Decision session cache unavailable")?;
-        if let Some((identity,token,expires)) = held.as_ref() {
-            if identity==&fingerprint && *expires>Instant::now() {return Ok(token.clone());}
-        }
-    }
-    let url = endpoint.strip_suffix("/decisions")
-        .ok_or("Invalid Decision Service endpoint")?.to_owned()+"/token";
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_millis(timeout_ms))).build();
-    let agent = ureq::Agent::new_with_config(config);
-    let mut response = agent.post(&url)
-        .header("Authorization", &format!("Bearer {neo_key}"))
-        .header("X-Neo-Decision-Scope", "relay")
-        .send_json(serde_json::json!({}))
-        .map_err(|_|"Decision session exchange failed")?;
-    if response.status().as_u16()!=200 {return Err("Decision session denied".into());}
-    let result:Value = serde_json::from_str(&response.body_mut().read_to_string()
-        .map_err(|_|"Decision session response unreadable")?)
-        .map_err(|_|"Decision session response invalid")?;
-    let token = result["access_token"].as_str().ok_or("Missing decision access token")?;
-    let ttl = result["expires_in"].as_u64().unwrap_or(0);
-    if !token.starts_with("v1.")||token.len()>1024||!(60..=3600).contains(&ttl)
-        ||result["scope"]!="relay" {return Err("Invalid decision session".into());}
-    *cache.lock().map_err(|_|"Decision session cache unavailable")? =
-        Some((fingerprint,token.to_owned(),Instant::now()+Duration::from_secs(ttl-60)));
-    Ok(token.to_owned())
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct JevDecisionOptions {
     pub api_key: Option<String>,
@@ -347,14 +310,13 @@ impl JevDecisionEngine {
     pub fn decide(&self, request: &Value, contract: &Value) -> Result<Value, String> {
         self.decide_with_fetcher(request, contract, |endpoint, key, body, timeout_ms| {
             use std::time::Duration;
-            let access = managed_access_token(endpoint, key, timeout_ms)?;
             let config = ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_millis(timeout_ms)))
                 .build();
             let agent = ureq::Agent::new_with_config(config);
             let response = agent
                 .post(endpoint)
-                .header("Authorization", &format!("Bearer {access}"))
+                .header("Authorization", &format!("Bearer {key}"))
                 .header("Content-Type", "application/json")
                 .header("X-Neo-Decision-Scope", "relay")
                 .send_json(body);

@@ -33,10 +33,12 @@ identity file if explicitly provided. A managed provider can alternatively set
 `AGENTS_RELAY_DECISION_ENDPOINT` and `AGENTS_RELAY_DECISION_TOKEN_FILE`.
 Configuration without a valid credential fails closed to deterministic routing.
 
-The relay client calls `/decision/v1/token` with its Neo installation key and
-`X-Neo-Decision-Scope: relay`, caches the one-hour scoped token in memory and
-sends only that scoped token to `/decisions`. Server revocation applies even to
-previously minted access tokens. No direct OpenRouter API key is accepted.
+Relay sends the existing 0600 Neo key directly to the HTTPS
+`/decision/v1/decisions` endpoint with `X-Neo-Decision-Scope: relay`. No
+separate session token, invitation or enrollment workflow is required. The
+Worker validates the key hash using the existing operator-maintained
+`DECISION_CLIENTS` allowlist and applies quotas. No OpenRouter provider key
+is stored locally. Removing the hash from the allowlist revokes that key.
 Hard constraints and fallback remain owned by the Relay Routing Engine.
 
 ### Relay configuration home
