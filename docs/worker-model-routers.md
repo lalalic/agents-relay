@@ -28,8 +28,10 @@ installation opts in through `~/.agents-relay/managed-decision.json`:
 ```
 
 Neo.app creates this file from an **already registered** Neo installation
-identity. The bearer `NEO_API_KEY` environment variable overrides the local
-identity file if explicitly provided. A managed provider can alternatively set
+identity. The bearer `QILI_API_KEY` environment variable takes first
+precedence, with `NEO_API_KEY` accepted as a read-only, temporary legacy
+client fallback, then the same private installation key file. No key rotation
+is performed by this configuration rename. A managed provider can alternatively set
 `AGENTS_RELAY_DECISION_ENDPOINT` and `AGENTS_RELAY_DECISION_TOKEN_FILE`.
 Configuration without a valid credential fails closed to deterministic routing.
 

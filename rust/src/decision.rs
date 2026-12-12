@@ -125,9 +125,12 @@ fn managed_decision_config() -> Option<(String, String)> {
     if !endpoint.starts_with("https://") || !endpoint.ends_with("/decisions") || endpoint.contains('@') || endpoint.contains('?') || endpoint.contains('#') {
         return None;
     }
-    // A configured Neo identity environment variable takes precedence. The
-    // default remains a private Neo-owned file for GUI and service runtimes.
-    let token = if let Ok(value) = std::env::var("NEO_API_KEY") {
+    // The Qili cloud credential is distinct from Neo OAuth. The legacy
+    // variable is only a read-only client compatibility fallback; an empty
+    // explicitly-set QILI_API_KEY fails closed during format validation.
+    let token = if let Ok(value) = std::env::var("QILI_API_KEY")
+        .or_else(|_| std::env::var("NEO_API_KEY"))
+    {
         value
     } else {
         let metadata = fs::symlink_metadata(&token_file).ok()?;
