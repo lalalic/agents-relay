@@ -38,7 +38,13 @@ jobs:
           cargo build --locked --bin owned-process-supervisor
       - name: Native library regressions
         working-directory: rust
-        run: cargo test --locked --lib
+        run: |
+          # Cargo lib tests can run from target/debug/build, outside the
+          # packaged executable's relative supervisor lookup directory.
+          # This test-only override cannot affect production binaries.
+          export AGENTS_RELAY_TEST_SUPERVISOR="$PWD/target/debug/owned-process-supervisor"
+          test -x "$AGENTS_RELAY_TEST_SUPERVISOR"
+          cargo test --locked --lib
       - name: Durable SQLite and Dashboard regressions
         working-directory: rust
         run: |

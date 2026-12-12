@@ -339,6 +339,14 @@ impl OwnedProcessManager {
                 .map(PathBuf::from)
                 .unwrap_or_default();
             let supervisor_path = options.supervisor_path.unwrap_or_else(|| {
+                // Library tests running under Cargo can execute from its
+                // target/debug/build subtree instead of target/debug/deps.
+                // CI supplies this exact trusted test helper path. Release
+                // binaries keep their existing package-relative discovery.
+                #[cfg(test)]
+                if let Some(path) = std::env::var_os("AGENTS_RELAY_TEST_SUPERVISOR") {
+                    return PathBuf::from(path);
+                }
                 let direct = fallback.join("owned-process-supervisor");
                 if direct.is_file() {
                     direct
