@@ -1112,6 +1112,11 @@ impl IsolatedSQLiteWriteHost {
         let requires_git=task["gitDeliveryRequired"]==true;
         let managed=task_requires_managed_worktree(job,Some(task));
         let project=self.isolated_project(job)?;
+        // A Project Run reviewer must inspect the independent Run checkout,
+        // never the parent Job source branch/worktree.
+        if let Some(run) = crate::project_run_review::reviewer_checkout(job,task,&project)? {
+            return Ok((job.clone(),run));
+        }
         let mut current=job.clone();
         if requires_git&&field(&current["localMerge"],"sourceRef").is_empty(){
             // isolated_project() already confines tests to their independent

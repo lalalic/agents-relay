@@ -208,7 +208,7 @@ fn actual_git_head_change_refreshes_sqlite_without_reusing_cached_sha(){
     let first=commit("first");
     let mut rec=rec(&root);
     let job=host.load("1").unwrap();
-    let observed=verified_local_head(&job,&root,true);
+    let observed=verified_local_head(&job,&root,true).unwrap();
     assert_eq!(observed.as_deref(),Some(first.as_str()));
     let first_result=rec.reconcile("1",observed.as_deref(),&root,&json!({}),
         &[],&[],None,&mut host).unwrap();
@@ -216,7 +216,7 @@ fn actual_git_head_change_refreshes_sqlite_without_reusing_cached_sha(){
     assert_eq!(host.load("1").unwrap()["headSha"],first);
     let second=commit("second");
     assert_ne!(first,second);
-    let observed=verified_local_head(&host.load("1").unwrap(),&root,true);
+    let observed=verified_local_head(&host.load("1").unwrap(),&root,true).unwrap();
     assert_eq!(observed.as_deref(),Some(second.as_str()));
     let second_result=rec.reconcile("1",observed.as_deref(),&root,&json!({}),
         &[],&[],None,&mut host).unwrap();

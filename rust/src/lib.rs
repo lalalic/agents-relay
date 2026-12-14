@@ -375,6 +375,7 @@ pub mod reconciler_runtime;
 pub mod reconciler;
 pub mod reconciler_durable;
 pub mod reconciler_git_head;
+pub mod project_run_review;
 pub mod relayd_control;
 pub mod dashboard_sse;
 pub mod relayd;

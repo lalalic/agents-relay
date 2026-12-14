@@ -110,12 +110,16 @@ pub fn job_create_request(args:&[String],stdin:Option<&str>)
         "--coordinator-input-file"
     ];
     let coordinator_enabled=coordinator_fields.iter().any(|key|
-        has_arg(args,key));
+        has_arg(args,key)) ||
+        has_arg(args,"--coordinator-review-target") ||
+        has_arg(args,"--coordinator-initial-head-sha");
     if has_arg(args,"--coordinator-graph") || has_arg(args,"--coordinator-input") {
         return Err("Coordinator requires a Project Run .mmd graph and file-backed input".into());
     }
-    if !coordinator_enabled && has_arg(args,"--project-run-manifest") {
-        return Err("--project-run-manifest requires Coordinator Project Run fields".into());
+    if !coordinator_enabled && (has_arg(args,"--project-run-manifest")
+        || has_arg(args,"--coordinator-review-target")
+        || has_arg(args,"--coordinator-initial-head-sha")) {
+        return Err("Project Run review target requires Coordinator Project Run fields".into());
     }
     let coordinator=if coordinator_enabled{
         validate_project_run(args)?;
@@ -135,7 +139,9 @@ pub fn job_create_request(args:&[String],stdin:Option<&str>)
             "graph":graph,"input":input,
             "outputPath":arg(args,"--coordinator-output-path",""),
             "projectRoot":arg(args,"--coordinator-project-root",""),
-            "workspaceRoot":arg(args,"--coordinator-workspace-root","")
+            "workspaceRoot":arg(args,"--coordinator-workspace-root",""),
+            "reviewTarget":arg(args,"--coordinator-review-target",""),
+            "initialHeadSha":arg(args,"--coordinator-initial-head-sha","")
         }))
     }else{None};
     let source=arg(args,"--local-merge-source","");

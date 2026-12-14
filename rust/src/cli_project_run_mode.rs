@@ -78,6 +78,21 @@ pub fn validate_project_run(args: &[String]) -> Result<(), String> {
         input.parent() != Some(output_dir.as_path()) || output_dir == run_root {
         return Err("Coordinator input and output must belong to the same private Project Run directory".into());
     }
+    let target = get("--coordinator-review-target");
+    let initial = get("--coordinator-initial-head-sha");
+    if target.is_empty() && initial.is_empty() &&
+        args.iter().any(|item| item == "--no-review") {
+        return Ok(()); // unversioned Run without Final Review
+    }
+    if target.is_empty() || initial.is_empty() {
+        return Err("Project Run Final Review requires --coordinator-review-target and --coordinator-initial-head-sha".into());
+    }
+    let job = serde_json::json!({"projectRun":{"reviewTarget":target,"initialHeadSha":initial}});
+    let canonical = crate::project_run_review::target(&job, &project)?
+        .ok_or("Missing Project Run Git review target")?;
+    if canonical != output_dir {
+        return Err("Project Run reviewTarget must be the same private Run as Coordinator input/output".into());
+    }
     Ok(())
 }
 
@@ -92,6 +107,9 @@ mod tests {
         let project = base.join("vlog");
         let run = project.join("runs").join("2026-11-22");
         fs::create_dir_all(&run).unwrap();
+        let base=fs::canonicalize(base).unwrap();
+        let project=fs::canonicalize(project).unwrap();
+        let run=fs::canonicalize(run).unwrap();
         for (path, body) in [
             (project.join("README.md"), "readme"),
             (project.join("AGENTS.md"), "agents"),
@@ -100,6 +118,16 @@ mod tests {
             (project.join("project.run.json"), r#"{"schemaVersion":1,"input":{"type":"path"},"graphs":{"other":"graph-other.mmd"}}"#),
             (run.join("neo-project-run.input.md"), "input"),
         ] { fs::write(path,body).unwrap(); }
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git").arg("-C").arg(&run)
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "--quiet"]);
+        git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "--allow-empty", "--quiet", "-m", "initial"]);
+        let initial_sha = git(&["rev-parse", "HEAD"]);
         let mut args = vec![
             "--project-run-manifest".into(), project.join("project.run.json").to_string_lossy().into(),
             "--coordinator-project-root".into(), project.to_string_lossy().into(),
@@ -107,11 +135,34 @@ mod tests {
             "--coordinator-graph-file".into(), project.join("graph.mmd").to_string_lossy().into(),
             "--coordinator-input-file".into(), run.join("neo-project-run.input.md").to_string_lossy().into(),
             "--coordinator-output-path".into(), run.join("neo-project-run.result.json").to_string_lossy().into(),
+            "--coordinator-review-target".into(), run.to_string_lossy().into(),
+            "--coordinator-initial-head-sha".into(), initial_sha.clone(),
         ];
         let mut without_mode = args.clone();
         without_mode.drain(0..2);
         assert!(validate_project_run(&without_mode).unwrap_err().contains("neo project run"));
-        assert!(validate_project_run(&args).is_ok());
+        assert!(validate_project_run(&args).is_ok(), "{:?}",validate_project_run(&args));
+        let mut request_args = vec!["--repo".into(), "vlog".into(),
+            "--objective".into(), "Review exact Run Git".into(),
+            "--preflight=true".into()];
+        request_args.extend(args.clone());
+        let request=crate::cli::job_create_request(&request_args,None).unwrap();
+        assert_eq!(request["options"]["coordinator"]["reviewTarget"],run.to_string_lossy().as_ref());
+        assert_eq!(request["options"]["coordinator"]["initialHeadSha"],initial_sha);
+        assert_eq!(request["options"]["projectRoot"],project.to_string_lossy().as_ref());
+        request_args.push("--no-review".into());
+        let no_review=crate::cli::job_create_request(&request_args,None).unwrap();
+        assert_eq!(no_review["options"]["reviewEnabled"],false);
+        assert_eq!(no_review["options"]["coordinator"]["reviewTarget"],run.to_string_lossy().as_ref());
+        let mut missing = args.clone();
+        missing.truncate(missing.len()-4);
+        assert!(validate_project_run(&missing).unwrap_err().contains("review-target"));
+        missing.push("--no-review".into());
+        assert!(validate_project_run(&missing).is_ok());
+        let mut wrong = args.clone();
+        let idx = wrong.iter().position(|v| v=="--coordinator-review-target").unwrap()+1;
+        wrong[idx] = project.to_string_lossy().into();
+        assert!(validate_project_run(&wrong).is_err());
         args[7] = project.join("graph-other.mmd").to_string_lossy().into();
         assert!(validate_project_run(&args).is_ok(), "named project graph must work");
         fs::write(project.join("project.run.json"), r#"{"schemaVersion":1,"input":{"type":"path"}}"#).unwrap();

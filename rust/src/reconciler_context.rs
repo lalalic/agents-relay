@@ -177,7 +177,10 @@ pub fn worker_managed_prompt(
         .ok_or("Worker checkout path is not UTF-8")?;
     // Contract discovery uses the canonical project, while the prompt's
     // execution cwd uses the daemon-owned checkout.
-    if task["gitDeliveryRequired"] == true {
+    if task["gitDeliveryRequired"] == true ||
+        (crate::final_review_role::is_final_review_agent(
+            task.get("agentName").and_then(Value::as_str)) &&
+            job.get("projectRun").is_some_and(|v| !v.is_null())) {
         context["project"]["gitRoot"] = json!(cwd);
     }
     let package_root = crate::runtime_resources::package_root()?;

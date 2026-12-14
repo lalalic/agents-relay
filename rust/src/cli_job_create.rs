@@ -79,6 +79,11 @@ fn require_coordinator(coordinator: &Value) -> Result<(), String> {
             return Err("Coordinator paths must be absolute".into());
         }
     }
+    if let Some(value) = optional(coordinator, "reviewTarget") {
+        if !Path::new(value).is_absolute() {
+            return Err("Coordinator reviewTarget must be an absolute path".into());
+        }
+    }
     for key in ["globalRoot"] {
         if let Some(value) = optional(coordinator, key) {
             if !Path::new(value).is_absolute() {
@@ -105,6 +110,10 @@ fn same_coordinator(existing: &Value, requested: &Value) -> bool {
                 && task.pointer("/output/path") == requested.get("outputPath")
                 && existing.pointer("/graphStartContext/projectRoot")
                     == requested.get("projectRoot")
+                && existing.pointer("/projectRun/reviewTarget")
+                    .and_then(Value::as_str).unwrap_or("") == field(requested,"reviewTarget")
+                && existing.pointer("/projectRun/initialHeadSha")
+                    .and_then(Value::as_str).unwrap_or("") == field(requested,"initialHeadSha")
         })
 }
 /// `known_jobs` must be obtained from the unified SQLite read-only inventory,
@@ -246,6 +255,22 @@ where
             }
         }
         job["graphStartContext"] = graph;
+        let review = json!({
+            "reviewEnabled":job["reviewEnabled"],
+            "projectRun":{
+                "reviewTarget":optional(coordinator,"reviewTarget"),
+                "initialHeadSha":optional(coordinator,"initialHeadSha")
+            }
+        });
+        // Validate independently even when JSON/daemon callers bypass CLI.
+        let run = crate::project_run_review::target(&review, Path::new(&path))?;
+        if let Some(run) = run {
+            let output = Path::new(field(coordinator, "outputPath"));
+            if output.parent() != Some(run.as_path()) {
+                return Err("Project Run review target must own Coordinator output path".into());
+            }
+        }
+        job["projectRun"] = review["projectRun"].clone();
     }
     job = create_job_entity(graph_dir, &job, false, &now)?;
     if let Some(coordinator) = options.get("coordinator").filter(|v| !v.is_null()) {

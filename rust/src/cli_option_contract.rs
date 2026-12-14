@@ -48,6 +48,8 @@ pub fn validate_cli_options(args: &[String]) -> Result<(), String> {
         "--coordinator-output-path",
         "--coordinator-project-root",
         "--coordinator-workspace-root",
+        "--coordinator-review-target",
+        "--coordinator-initial-head-sha",
         "--cron",
         "--cwd",
         "--dependency-validity",

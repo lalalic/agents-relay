@@ -197,8 +197,13 @@ pub fn invalidate_stale_review(
     Ok(result)
 }
 fn final_review_input(job:&Value,head:&str)->String{
+    let run = job.pointer("/projectRun/reviewTarget").and_then(Value::as_str);
+    let binding = run.map(|path| format!(
+        "Canonical independent Run Git repository for THIS Final Review: {path}. Review exactly its Git HEAD {head} using git -C against this Run directory. The parent Job.projectRoot is ONLY the project identity and must NOT be reviewed as the Run artifact or substituted for this review target."))
+        .unwrap_or_default();
     [
         format!("Job ID: {}",field(job,"id")),
+        binding,
         format!("Review the local Git Job artifact at exactly head SHA {head}."),
         format!("Review head SHA: {head}"),
         format!("Job objective: {}",job.get("objective").and_then(Value::as_str)
@@ -238,7 +243,9 @@ pub fn create_final_review_task(
         "input":final_review_input(job,head),
         "output":{"kind":"task_pr"},
         "continuation":null,"continuationDeliveredAt":null,
-        "reviewHeadSha":head,"attempt":0,
+        "reviewHeadSha":head,
+        "reviewTarget":job.pointer("/projectRun/reviewTarget"),
+        "attempt":0,
         "maxAttempts":reviewer_options.get("maxAttempts")
             .and_then(Value::as_u64).unwrap_or(2),
         "executionId":null,
@@ -578,5 +585,22 @@ mod model_agent_routing_preference_tests {
         assert_eq!(agent_model_preference_for_job(&job,"missingpref",&options),None);
         assert_eq!(agent_model_preference_for_job(&json!({}),"childpref",&options),None);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod run_review_binding_tests {
+    use super::*;
+    #[test]
+    fn final_review_prompt_explicitly_names_run_git_not_parent() {
+        let job=json!({"id":"786","projectRoot":"/tmp/market",
+            "projectRun":{"reviewTarget":"/tmp/market/runs/webhelm/2026-12-14"},
+            "objective":"Private demo capture"});
+        let text=final_review_input(&job,"aabbcc");
+        assert!(text.contains("/tmp/market/runs/webhelm/2026-12-14"));
+        assert!(text.contains("parent Job.projectRoot is ONLY"));
+        assert!(text.contains("aabbcc"));
+        let ordinary=final_review_input(&json!({"id":"1","projectRoot":"/tmp/market"}),"abc");
+        assert!(!ordinary.contains("Canonical independent Run Git"));
     }
 }

@@ -562,7 +562,7 @@ pub fn reconcile_one_daemon_job<S:DaemonServices>(
     reconciler.options["maxConcurrent"]=json!(capacity);
     let roots=json!({"workspaceRoot":config.workspace_root});
     let head=crate::reconciler_git_head::verified_local_head(
-        &snapshot,&project,true);
+        &snapshot,&project,true)?;
     reconciler.reconcile(job_id,head.as_deref(),&project,&roots,
         &adapters,&registered,
         usage.as_ref(),&mut DaemonReconcileHost(services))

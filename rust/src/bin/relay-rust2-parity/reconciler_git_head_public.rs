@@ -6,5 +6,5 @@ pub fn invoke(request:&Value)->Result<String,String>{
     let job=&request["job"];
     let project=Path::new(request["project"].as_str().unwrap_or("."));
     let with_git=request["useGit"]!=false;
-    Ok(json!({"head":verified_local_head(job,project,with_git)}).to_string())
+    Ok(json!({"head":verified_local_head(job,project,with_git)?}).to_string())
 }

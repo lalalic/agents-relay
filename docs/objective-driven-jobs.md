@@ -11,7 +11,19 @@ in the same transaction. The Task invokes ordinary Outcome Review; the
 unchanged no-review Planner/merge lifecycle applies. A later Plan adding work
 restores Job Final Review unless the user explicitly changed the policy.
 
-Independent Final Review is bound to the immutable target. Attributed findings route to targeted revisions; ambiguous ownership uses focused replanning. Local Git completion does not depend on optional origin publication.
+Independent Final Review is bound to the immutable target.
+For ordinary Relay Jobs the target remains `job.projectRoot` and no
+`projectRun` metadata is required. Neo Project Run Jobs require an immutable
+`projectRun.reviewTarget` and `projectRun.initialHeadSha` at Coordinator
+creation when a local Run Git exists or Final Review is enabled. An
+unversioned Project Run with Final Review disabled may persist a Project
+Run marker with both fields absent and has no Run Git review. Relay verifies
+an independent remote-free Run Git root beneath
+the parent project's `runs/`, ensures its creation HEAD is an ancestor of
+the current Run HEAD, runs the Final Reviewer against that Run Git root,
+and refuses missing/unsafe/legacy bindings without falling back to the
+parent project's HEAD. `job.projectRoot` remains the stable Job identity
+and source of ordinary Work/Task context; it is not a Run artifact target. Attributed findings route to targeted revisions; ambiguous ownership uses focused replanning. Local Git completion does not depend on optional origin publication.
 
 Implementation: `rust/src/relay_create.rs`, `job_actions.rs`, `planner.rs`, `planner_runtime.rs`, `task_actions.rs`, `dag_task_runtime.rs`, `reconciler_review.rs`, `local_git_merge.rs`. Validate source and current CLI help before assuming exact fields or behavior.
 

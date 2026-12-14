@@ -192,7 +192,8 @@ Soft routing hints: --prefer-adapter codex, --prefer-provider NAME, --prefer-mod
 Optional local Git branch binding: --local-merge-source refs/heads/FEATURE --local-merge-target refs/heads/main (both required together). For ordinary code tasks Relay can also bind its isolated local source branch automatically; no remote service or PR is required.
 Creation enables auto-merge and Final Review by default. For plan-free DAG
 jobs, only neo project run may pass --project-run-manifest PROJECT/project.run.json,
---coordinator-graph-file GRAPH --coordinator-input-file INPUT
+--coordinator-graph-file GRAPH --coordinator-input-file INPUT --coordinator-review-target RUN_GIT_ROOT
+    --coordinator-initial-head-sha RUN_INITIAL_SHA
 --coordinator-output-path ABS --coordinator-project-root ABS
 --coordinator-workspace-root ABS to atomically
 persist the Job plus one Coordinator Task. Use job run to activate it. Direct unmanaged Coordinator creation is rejected.
