@@ -39,6 +39,8 @@ Troubleshooter, standalone Outcome Review and detached `infer` remain on Codex.
 - **Permissions:** Workers run in Claude Code's `auto` mode and unanswered
   prompts are denied. The Codex full-access authorization does not extend to
   Claude; set `AGENTS_RELAY_CLAUDE_PERMISSION_MODE` on the daemon to change it.
+- **Tools:** Workers load no MCP servers, so the owner's claude.ai connectors
+  (mail, payments, documents) are never exposed to a Task.
 - **Context:** global `AGENTS.md` is sent as system text, and a project that
   declares only `AGENTS.md` keeps it. Resumed sessions pass
   `--system-prompt-snapshot off`; otherwise Claude reuses the first turn's

@@ -113,7 +113,7 @@ pub fn with_global_rules(layers: &PromptLayers, global: &Path) -> Result<PromptL
     layers.system = format!(
         "<global-agent-rules>\n{}\n</global-agent-rules>\n\n{}",
         rules.trim(),
-        layers.system
+        crate::codex_context_builder::system_with_skill_discovery(&layers, "Claude")
     );
     Ok(layers)
 }
@@ -151,6 +151,9 @@ pub fn build_turn_args(
         args.extend(["--resume".into(), session.into()]);
     }
     args.extend([
+        // Otherwise a signed-in Worker inherits the owner's claude.ai connectors
+        // (mail, payments, documents), which no Task has been granted.
+        "--strict-mcp-config".into(),
         // Project instructions arrive only through the declared Agent Context.
         "--setting-sources".into(),
         "user".into(),
@@ -302,6 +305,20 @@ mod tests {
         assert!(facts.quota_failure_without_effects().is_none());
     }
     #[test]
+    fn required_skills_come_with_the_shared_discovery_instructions() {
+        let root = std::env::temp_dir().join(format!("claude-rules-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("AGENTS.md"), "GLOBAL RULES").unwrap();
+        let system = |references| {
+            let layers = PromptLayers::new("Agent".into(), "Task".into(), references).unwrap();
+            with_global_rules(&layers, &root).unwrap().system
+        };
+        let with = system(vec![json!({"kind":"required-skill-name","name":"ponytail"})]);
+        assert!(with.contains("GLOBAL RULES") && with.contains("neo skill list"), "{with}");
+        assert!(!system(vec![]).contains("neo skill list"));
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn unparseable_output_fails_closed() {
         assert!(!facts(&[INIT, "not json", TEXT, DONE]).0.safe_terminal_continuation(SESSION));
     }
@@ -333,6 +350,7 @@ mod tests {
         assert!(after(&fresh, "--settings").unwrap().ends_with("fast.settings.json"));
         assert_eq!(fresh[fresh.len() - 2..], ["--".to_owned(), "--do it".to_owned()]);
         assert!(!fresh.contains(&"--resume".to_owned()));
+        assert!(fresh.contains(&"--strict-mcp-config".to_owned()));
         let resumed = build_turn_args(&routes[0], &home, Some(SESSION), &layers).unwrap();
         assert_eq!(after(&resumed, "--resume").as_deref(), Some(SESSION));
         assert_eq!(after(&resumed, "--system-prompt-snapshot").as_deref(), Some("off"));

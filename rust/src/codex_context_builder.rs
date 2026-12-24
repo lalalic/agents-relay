@@ -163,27 +163,34 @@ pub fn delivery_flags(
     if layers.system.trim().is_empty() || layers.user.trim().is_empty() {
         return Err("Codex requires both trusted Agent and current User Prompt".into());
     }
-    // Native Codex exposes a local shell and the Neo Harness Skills List
-    // command, but not necessarily a standalone Skill List tool. Keep
-    // required_skills name-only in Relay; the Codex Harness tells the Agent
-    // how to discover paths at execution time, without pre-reading SKILL.md.
-    let has_required_skills = layers
-        .references
-        .iter()
-        .any(|entry| entry["kind"] == "required-skill-name");
-    let instructions = if has_required_skills {
-        format!("{}\n\n# Codex Harness Skill discovery\nThe Harness Skills List is available via the read-only command 'neo skill list' (or 'neo skill list --project PATH' for the verified project). Use your native shell tool to inspect this list, match each required Skill name exactly, and then read the matching SKILL.md only when needed. Do not guess a path; report an unavailable required Skill as failure.",
-            layers.system)
-    } else {
-        layers.system.clone()
-    };
-    let role = serde_json::to_string(&instructions).map_err(|e| e.to_string())?;
+    let role = serde_json::to_string(&system_with_skill_discovery(layers, "Codex"))
+        .map_err(|e| e.to_string())?;
     Ok(vec![
         "-c".into(),
         "project_doc_max_bytes=0".into(),
         "-c".into(),
         format!("developer_instructions={role}"),
     ])
+}
+/// Shared by every native shell harness; `harness` only names it to the Agent.
+pub(crate) fn system_with_skill_discovery(
+    layers: &crate::agent_prompt_builder::PromptLayers,
+    harness: &str,
+) -> String {
+    // Native Workers expose a local shell and the Neo Harness Skills List
+    // command, but not necessarily a standalone Skill List tool. Keep
+    // required_skills name-only in Relay; the Harness tells the Agent
+    // how to discover paths at execution time, without pre-reading SKILL.md.
+    let has_required_skills = layers
+        .references
+        .iter()
+        .any(|entry| entry["kind"] == "required-skill-name");
+    if has_required_skills {
+        format!("{}\n\n# {harness} Harness Skill discovery\nThe Harness Skills List is available via the read-only command 'neo skill list' (or 'neo skill list --project PATH' for the verified project). Use your native shell tool to inspect this list, match each required Skill name exactly, and then read the matching SKILL.md only when needed. Do not guess a path; report an unavailable required Skill as failure.",
+            layers.system)
+    } else {
+        layers.system.clone()
+    }
 }
 pub fn apply_prompt_layers(
     argv: &mut Vec<String>,
