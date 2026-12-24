@@ -132,6 +132,20 @@ pub fn optional_agent_model_preference(
             "globalRoot":global,"bundledAgentsRoot":builtin_agents_root})).ok().flatten()
 }
 
+/// The native harness an Agent definition requires, when it declares one.
+pub fn optional_agent_runtime(
+    project_path:&str,agent_name:&str,
+    workspace_root:Option<&str>,global_root:Option<&str>,
+)->Option<String>{
+    if agent_name.is_empty()||!std::path::Path::new(project_path).is_absolute(){return None;}
+    let layers=agent_source_layers(project_path,
+        &json!({"workspaceRoot":workspace_root,"globalRoot":global_root}));
+    let agent=resolve_agent_markdown(agent_name,&bundled_agents_root().ok()?,
+        project_path,Some(&layers)).ok()?;
+    agent.pointer("/metadata/runtime").and_then(Value::as_str)
+        .filter(|s|!s.is_empty()).map(str::to_owned)
+}
+
 pub fn resolve_agent_model_preference(
     project_path: &str,
     agent_name: &str,

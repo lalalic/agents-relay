@@ -50,8 +50,8 @@ repository. This is an operator-authorized, high-trust execution mode; only
 allowlisted native Codex executables and authorized Task contexts may be run.
 It does not bypass Relay's durable process ownership, Task/Graph completion,
 independent Final Review, or external/public/paid-action authorization rules.
-This setting applies to all Codex subprocess launch paths. Browser Workers,
-non-Codex tools, and external provider policies remain independent.
+This setting applies to all Codex subprocess launch paths. Claude Workers use
+Claude Code `auto` permission mode instead. Browser Workers, non-Codex tools, and external provider policies remain independent.
 
 ## Source Worker completion
 

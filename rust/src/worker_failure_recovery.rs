@@ -63,7 +63,7 @@ pub fn classify_worker_launch_failure(
                 <task.get("maxAttempts").and_then(Value::as_i64).unwrap_or(0));
     let no_start_allowed=can_no_start && codex_no_start_route;
     let normalized_phase=if matches!(phase,"process"|"terminal"){"delivery"}else{phase};
-    let codex_failure=task.filter(|task|field(task,"adapter")=="codex")
+    let codex_failure=task.filter(|task|crate::claude_harness::is_model_adapter(field(task,"adapter")))
         .and_then(|task|crate::native_codex_thread::recovery_classification(&message,field(task,"threadId")));
     let codex_can_retry=codex_failure.is_none() || task.is_some_and(
         |task| crate::native_codex_thread::provider_recovery_available(task)
@@ -104,7 +104,7 @@ pub fn apply_launch_failure_mutation(
     let status=field(decision,"target");
     if let Some(ref platform)=proposal.platform_failure {
         if proposal.event!="worker.no_start_failed" {
-            if original.is_some_and(|v|field(v,"adapter")=="codex"){
+            if original.is_some_and(|v|crate::claude_harness::is_model_adapter(field(v,"adapter"))){
                 if let Some(prior)=original{
                     let route=&prior["routing"];
                     let failure=crate::native_codex_thread::exclude_route(updated,route,

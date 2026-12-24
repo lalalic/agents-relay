@@ -251,7 +251,7 @@ fn read_dashboard_router(config:&DaemonConfig,live:bool,adapters:&[Value],
         let job=observation_job(config,id)?;
         let mut task=job["tasks"].as_array().into_iter().flatten()
             .find(|t|field(t,"id")==task_id).cloned().ok_or("Router test Task not found")?;
-        if field(&task,"adapter")!="codex"{
+        if !crate::claude_harness::is_model_adapter(field(&task,"adapter")){
             return Err("Router test requires a Model Task".into());
         }
         task.as_object_mut().ok_or("Invalid Task")?.remove("routing");
@@ -393,6 +393,7 @@ pub struct IsolatedSQLiteWriteHost {
     model_event_ingress_enabled:bool,
     // Explicit non-browser Codex execution path. No PATH lookup/Node relay.
     model_codex_executable:Option<PathBuf>,
+    model_claude_executable:Option<PathBuf>,
     model_event_cursor:HashMap<String,i64>,
     event_io:Option<BackgroundEventIo>,
     history_inflight:HashMap<String,Receiver<Result<Value,String>>>,
@@ -425,6 +426,7 @@ impl IsolatedSQLiteWriteHost {
             escalation_notifier:None,event_history_api:None,
             model_event_ingress_enabled:false,
             model_codex_executable:None,
+            model_claude_executable:None,
             model_event_cursor:HashMap::new(),event_io:None,history_inflight:HashMap::new(),history_due:HashMap::new(),
             model_nats_subscription:None,model_nats_publisher:None,
             model_nats_receiver:None,
@@ -554,30 +556,38 @@ impl IsolatedSQLiteWriteHost {
     /// The native Codex provider is non-browser and executes only inside the
     /// canonical Rust-owned live store. Credentials belong to Codex itself;
     /// Relay never imports or places them in a Task/CLI argument.
-    pub fn set_live_codex_executable(
-        &mut self,raw:&str,
-    )->Result<(),String>{
+    pub fn set_live_codex_executable(&mut self,raw:&str)->Result<(),String>{
+        self.model_codex_executable=Some(self.live_model_executable(raw,"Codex")?);
+        Ok(())
+    }
+    /// Optional second native Model Worker. Claude Code owns its credentials.
+    /// Keep the declared path: its launcher is a symlink that self-updates.
+    pub fn set_live_claude_executable(&mut self,raw:&str)->Result<(),String>{
+        self.live_model_executable(raw,"Claude")?;
+        self.model_claude_executable=Some(PathBuf::from(raw));
+        Ok(())
+    }
+    fn live_model_executable(&self,raw:&str,name:&str)->Result<PathBuf,String>{
         if !self.live_store || !self.model_event_ingress_enabled{
-            return Err("Live Codex requires native owner and trusted EventBus".into());
+            return Err(format!("Live {name} requires native owner and trusted EventBus"));
         }
         let declared=Path::new(raw);
         if !declared.is_absolute(){
-            return Err("Live Codex executable must be absolute".into());
+            return Err(format!("Live {name} executable must be absolute"));
         }
         let path=std::fs::canonicalize(declared)
-            .map_err(|_|"Live Codex executable unavailable")?;
+            .map_err(|_|format!("Live {name} executable unavailable"))?;
         if !path.is_file(){
-            return Err("Live Codex executable is not a regular file".into());
+            return Err(format!("Live {name} executable is not a regular file"));
         }
         #[cfg(unix)]{
             use std::os::unix::fs::PermissionsExt;
             if path.metadata().map_err(|e|e.to_string())?
                 .permissions().mode()&0o111==0{
-                return Err("Live Codex executable is not executable".into());
+                return Err(format!("Live {name} executable is not executable"));
             }
         }
-        self.model_codex_executable=Some(path);
-        Ok(())
+        Ok(path)
     }
     /// Explicit opt-in, isolated loopback HTTP history and/or local NATS
     /// push, entirely separate from the Dashboard read-only observation.
@@ -615,7 +625,7 @@ impl IsolatedSQLiteWriteHost {
         let Some(task)=current["tasks"].as_array().into_iter().flatten()
             .find(|task|field(task,"id")==task_id)else{return Ok(false);};
         let execution=field(task,"executionId").to_string();
-        let trusted=field(task,"adapter")=="codex"
+        let trusted=crate::claude_harness::is_model_adapter(field(task,"adapter"))
             &&!execution.is_empty()
             &&event.pointer("/source/id").and_then(Value::as_str)
                 ==Some(crate::execution_event_identity::execution_event_source(
@@ -746,7 +756,7 @@ impl IsolatedSQLiteWriteHost {
             .ok_or("Model EventBus ingress Job is absent")?;
         self.isolated_project(&job)?;
         let has_model_lease=job["tasks"].as_array().into_iter().flatten().any(|task|
-            field(task,"adapter")=="codex"
+            crate::claude_harness::is_model_adapter(field(task,"adapter"))
             &&!field(task,"executionId").is_empty()
 
             &&matches!(field(task,"state"),"QUEUED"|"RUNNING"));
@@ -1139,6 +1149,9 @@ impl IsolatedSQLiteWriteHost {
         let mut workers=Vec::new();
         if self.model_codex_executable.is_some(){
             workers.push(crate::worker_routing::native_codex_worker());
+        }
+        if self.model_claude_executable.is_some(){
+            workers.push(crate::worker_routing::native_claude_worker());
         }
         workers
     }
@@ -2075,17 +2088,13 @@ impl DaemonServices for IsolatedSQLiteWriteHost {
         // worker transports. Browser Tasks whose route was cleared must also
         // be re-routed before launch. A user-selected runtime or exact Task
         // route still wins, and an absent transport never becomes a choice.
-        let can_route=field(current,"adapter")=="codex"
+        let can_route=crate::claude_harness::is_model_adapter(field(current,"adapter"))
             &&current.get("routing").is_none_or(Value::is_null)
             &&current.get("workerSelection").is_none_or(Value::is_null);
-        if can_route && self.model_codex_executable.is_some(){
+        let available=self.available_model_workers();
+        if can_route && !available.is_empty(){
             let usage=self.routing_usage().ok();
             let options=self.decision_options();
-            let mut available=Vec::new();
-            if self.model_codex_executable.is_some(){
-                available.push(json!({"id":"codex","name":"codex",
-                    "capabilities":["model","codex"]}));
-            }
             let routed=crate::reconciler_review::route_task_for_execution(
                 &self.config.graph_directory,&self.config.profile_home,
                 &self.config.policy_path,&self.config.router_rules_path,
@@ -2106,7 +2115,7 @@ impl DaemonServices for IsolatedSQLiteWriteHost {
         // transport before a Task generation can be reserved. No Node Relay
         // fallback, no implicit production WebHelm, no receipt-based success.
         let adapter=field(task,"adapter").to_owned();
-        if adapter!="script"&&adapter!="codex"{
+        if adapter!="script"&&!crate::claude_harness::is_model_adapter(&adapter){
             return Err(denied("unsupported model Worker adapter"));
         }
         let (prepared,execution_root)=self.prepare_model_execution_checkout(
@@ -2123,12 +2132,17 @@ impl DaemonServices for IsolatedSQLiteWriteHost {
                 .ok_or("Isolated worker host requires explicit fixture root")?;
             crate::reconciler_context::WorkerContextRoots::isolated(fixture)
         };
-        if adapter=="codex"{
-            let executable=self.model_codex_executable.clone()
-                .ok_or("Non-browser Codex adapter not explicitly configured")?;
-            let candidates=json!([
-                {"id":"codex","name":"codex","capabilities":["model","codex"]}
-            ]);
+        if crate::claude_harness::is_model_adapter(&adapter){
+            let executable=if adapter==crate::claude_harness::ADAPTER{
+                self.model_claude_executable.clone()
+                    .ok_or("Claude adapter not configured; start the daemon with --live-claude-executable")?
+            }else{
+                self.model_codex_executable.clone()
+                    .ok_or("Non-browser Codex adapter not explicitly configured")?
+            };
+            // The executable above is already bound to this Task's adapter.
+            let candidates=available.iter().filter(|worker|field(worker,"adapter")==adapter)
+                .cloned().collect::<Vec<_>>();
             let mut ready=original.clone();
             if task.get("routing").is_none_or(Value::is_null){
                 let usage=self.routing_usage().ok();
@@ -2136,14 +2150,14 @@ impl DaemonServices for IsolatedSQLiteWriteHost {
                 let route=crate::reconciler_review::route_task_for_execution(
                     &self.config.graph_directory,&self.config.profile_home,
                     &self.config.policy_path,&self.config.router_rules_path,
-                    &original,task,candidates.as_array().expect("static candidates"),
+                    &original,task,&candidates,
                     &[],usage.as_ref(),&options)?;
                 if route.job==original{
-                    return Err("Model Router did not select a real Codex route".into());
+                    return Err("Model Router did not select a real Model route".into());
                 }
                 if route.job["tasks"].as_array().into_iter().flatten()
                     .find(|t|field(t,"id")==task_id)
-                    .is_none_or(|t|field(t,"adapter")!="codex"
+                    .is_none_or(|t|field(t,"adapter")!=adapter
                         ||t.get("routing").is_none_or(Value::is_null)){
                     return Err("Native non-browser route selected an unsupported adapter".into());
                 }
@@ -2175,6 +2189,7 @@ impl DaemonServices for IsolatedSQLiteWriteHost {
             let profile_home=Some(self.config.profile_home.clone());
             let codex_policy=self.config.policy_path.clone();
             let codex_rules=self.config.router_rules_path.clone();
+            let model_workers=available.clone();
             let live_workers=std::sync::Arc::clone(&self.live_workers);
             let failure_state=std::sync::Arc::clone(&self.failure_state);
             live_workers.lock().expect("daemon Worker lock poisoned")
@@ -2198,7 +2213,8 @@ impl DaemonServices for IsolatedSQLiteWriteHost {
                             audit_path.clone(),profile_home.clone(),
                             std::sync::Arc::clone(&live_workers),
                             std::sync::Arc::clone(&failure_state))
-                            .with_routing_policy(codex_policy.clone(),codex_rules.clone());
+                            .with_routing_policy(codex_policy.clone(),codex_rules.clone())
+                            .with_model_workers(model_workers.clone());
                         if let Err(recovery)=crate::worker_failure_recovery::
                             handle_worker_launch_failure(&mut ports,&job_id,&task_id,
                                 Some(&execution_id),&json!(error),phase){

@@ -336,13 +336,24 @@ pub fn route_task_for_execution(
     let excluded=task.get("routingExclusions").and_then(Value::as_array)
         .cloned().unwrap_or_default();
     let is_review=review_task(task);
+    // An Agent that declares its harness would be refused by the other one at
+    // launch, so never offer that route.
+    let declared_runtime=job.get("projectRoot").and_then(Value::as_str).and_then(|project|
+        crate::execution_context::optional_agent_runtime(project,
+            task.get("agentName").and_then(Value::as_str)
+                .filter(|agent|!agent.is_empty()).unwrap_or("implementation"),
+            options.get("workspaceRoot").and_then(Value::as_str),
+            options.get("globalRoot").and_then(Value::as_str)))
+        .filter(|runtime|crate::claude_harness::is_model_adapter(runtime));
     let workers=worker_candidates(adapters,registered,usage,
         Utc::now().timestamp_millis()).into_iter()
         .filter(|worker|!excluded.iter().any(|x|{
             x.get("workerId")==worker.get("workerId")
                 ||x.get("adapter")==worker.get("adapter")
         }))
-        .filter(|worker|field(worker,"adapter")=="codex")
+        .filter(|worker|crate::claude_harness::is_model_adapter(field(worker,"adapter")))
+        .filter(|worker|declared_runtime.as_deref()
+            .is_none_or(|runtime|runtime==field(worker,"adapter")))
         .filter(|worker|!is_review ||
             ((field(task,"reviewWorkerId").is_empty() ||
                 field(task,"reviewWorkerId")==field(worker,"workerId"))

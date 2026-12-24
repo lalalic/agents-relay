@@ -137,6 +137,14 @@ fn execute(args:&[String])->Result<(),String>{
     }else{&codex_exec_env};
     let live_codex=args.iter().any(|flag|flag=="--live-codex-executable")
         ||!codex_exec_env.is_empty();
+    // Claude Code is an optional, additional Worker beside Codex.
+    let claude_exec_env=std::env::var("AGENTS_RELAY_LIVE_CLAUDE_EXECUTABLE")
+        .unwrap_or_default();
+    let claude_exec=if !arg("--live-claude-executable").is_empty(){
+        arg("--live-claude-executable")
+    }else{&claude_exec_env};
+    let live_claude=args.iter().any(|flag|flag=="--live-claude-executable")
+        ||!claude_exec_env.is_empty();
     let trust_events=if live_write{
         args.iter().any(|flag|flag=="--trust-model-events")
     }else{
@@ -153,12 +161,16 @@ fn execute(args:&[String])->Result<(),String>{
     }
     if !live_write&&args.iter().any(|flag|matches!(flag.as_str(),
         "--trust-model-events"|"--model-nats-url"|"--model-nats-token-file"
-        |"--live-codex-executable")){
+        |"--live-codex-executable"|"--live-claude-executable")){
         return Err("Live Model/EventBus options require --live-store-dir".into());
     }
     if live_codex&&(!live_write||codex_exec.is_empty()
         ||!trust_events||nats.is_empty()){
         return Err("Live non-browser Codex Worker requires --live-store-dir, an explicit absolute executable, and trusted NATS Events Bus".into());
+    }
+    if live_claude&&(!live_write||claude_exec.is_empty()
+        ||!trust_events||nats.is_empty()){
+        return Err("Live Claude Worker requires --live-store-dir, an explicit absolute executable, and trusted NATS Events Bus".into());
     }
     let store_mode_count=(isolated_write as u8)
         +(live_write as u8)
@@ -174,7 +186,7 @@ fn execute(args:&[String])->Result<(),String>{
         || args.iter().any(|flag|matches!(flag.as_str(),
             "--trust-isolated-model-events"|"--isolated-nats-token-file"
             |"--isolated-nats-url"|"--event-history-api"
-            |"--live-codex-executable"))){
+            |"--live-codex-executable"|"--live-claude-executable"))){
         return Err("Production shadow is read-only and cannot attach EventBus or Worker inputs".into());
     }
     if args.iter().any(|value|value=="--event-history-api")
@@ -359,6 +371,9 @@ fn execute(args:&[String])->Result<(),String>{
         }
         if live_codex{
             host.set_live_codex_executable(codex_exec)?;
+        }
+        if live_claude{
+            host.set_live_claude_executable(claude_exec)?;
         }
         run_daemon(config.clone(),host,&STOP,move |_|{
             Ok(Reconciler::new(

@@ -18,6 +18,36 @@ only confirmed no-tool-effect failures. All routes still pass the existing
 Router's constraints, profile allowlists and health gates. Unknown or pending
 tool effects fail closed.
 
+### Claude Code Worker
+
+`rust/src/claude_harness.rs` adds adapter `claude` (provider `anthropic`) to
+managed Tasks, including Final Review. It shares the Codex Worker lease,
+thread binding, corrective turn, quota recovery and Graph completion; only
+profiles, argv and `stream-json` translation are Claude-specific. Planner,
+Troubleshooter, standalone Outcome Review and detached `infer` remain on Codex.
+
+- **Enable:** start the live daemon with `--live-claude-executable ABSOLUTE_PATH`
+  or `AGENTS_RELAY_LIVE_CLAUDE_EXECUTABLE`. Without it no Claude route exists.
+  Claude Code owns sign-in; Relay never reads its credentials.
+- **Profiles:** `~/.claude/settings.json` is the default route and each
+  `~/.claude/<name>.settings.json` adds one, using its `model` and `effortLevel`.
+- **Selection:** pin with `task create --adapter claude [--model opus]`, prefer
+  with `job create --prefer-adapter claude`, or write Router rules. The managed
+  Decision Engine may also select it. The deterministic fallback stays Codex
+  while any Codex route is eligible. An Agent declaring `runtime: codex` is
+  never routed to Claude.
+- **Permissions:** Workers run in Claude Code's `auto` mode and unanswered
+  prompts are denied. The Codex full-access authorization does not extend to
+  Claude; set `AGENTS_RELAY_CLAUDE_PERMISSION_MODE` on the daemon to change it.
+- **Context:** global `AGENTS.md` is sent as system text, and a project that
+  declares only `AGENTS.md` keeps it. Resumed sessions pass
+  `--system-prompt-snapshot off`; otherwise Claude reuses the first turn's
+  prompt and its stale execution binding.
+
+Requires Claude Code 2.1.259 or later. Tests: `native_claude_worker` and the
+`claude_harness` unit tests replay recorded CLI events; a signed-in live Task is
+a separate gate.
+
 ### Detached CLI live E2E (explicit, no Relay Job)
 
 The native `agents-relay route` command is the supported standalone

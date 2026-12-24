@@ -57,7 +57,7 @@ pub fn apply_verified_worker_event(
         let current=job.get("tasks").and_then(Value::as_array)
             .into_iter().flatten().find(|task|field(task,"id")==task_id)
             .ok_or("Worker Task is not registered")?;
-        if !matches!(field(current,"adapter"),"codex"|"chatgpt"|"z"){
+        if !matches!(field(current,"adapter"),"codex"|"claude"|"chatgpt"|"z"){
             return Err("Model Worker event cannot mutate another adapter".into());
         }
         // Model DAG workers must complete through the daemon-owned validated

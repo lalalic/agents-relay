@@ -89,6 +89,12 @@ pub fn native_codex_worker()->Value{
         "adapter":"codex","runtime":"codex",
         "capabilities":["model","codex","local_repo","iterative_tools"]})
 }
+/// Claude Code Worker, offered only when the operator configured its executable.
+pub fn native_claude_worker()->Value{
+    json!({"workerId":"claude","id":"claude","name":"claude",
+        "adapter":"claude","runtime":"claude",
+        "capabilities":["model","claude","local_repo","iterative_tools"]})
+}
 pub fn worker_candidates(adapters:&[Value],registered:&[Value],
     usage:Option<&Value>,now_ms:i64)->Vec<Value>{
     let mut result=Vec::new();

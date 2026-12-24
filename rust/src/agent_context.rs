@@ -188,6 +188,18 @@ pub fn selected_references(
             selected_context = Some(normalized);
         }
     }
+    // Most projects declare only AGENTS.md. Relay delivers the file itself, so
+    // Claude can use it; silently dropping project rules would be wrong.
+    let mut expected_context = preferred;
+    if harness == "claude" && selected_context.is_none() {
+        for candidate in &candidates {
+            let (normalized, filename) = candidate_reference(candidate)?;
+            if selected_context.is_none() {
+                selected_context = Some(normalized);
+                expected_context = Some(filename);
+            }
+        }
+    }
     let git_root = context
         .pointer("/project/gitRoot")
         .and_then(Value::as_str)
@@ -224,7 +236,7 @@ pub fn selected_references(
             &reference,
             Path::new(git_root.expect("Context selection already requires canonical Git root")),
         )?;
-        let expected = preferred.expect("selected Context implies supported Harness");
+        let expected = expected_context.expect("selected Context implies supported Harness");
         if file.file_name().and_then(|n| n.to_str()) != Some(expected) {
             return Err(format!(
                 "Selected native Context resolves to a non-{expected} file"

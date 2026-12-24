@@ -77,8 +77,8 @@ fn task_from_args_inner(
     if input.trim().is_empty(){
         return Err("task create requires --input-file PATH|- or --input MARKDOWN".into());
     }
-    if !matches!(adapter,"codex"){
-        return Err("task create --adapter must be codex (use --profile neo for ChatGPT-backed execution); orchestrator is reserved for legacy recovery only".into());
+    if !crate::claude_harness::is_model_adapter(adapter){
+        return Err("task create --adapter must be codex or claude (use codex --profile neo for ChatGPT-backed execution); orchestrator is reserved for legacy recovery only".into());
     }
     if !matches!(output_kind,"local-git"|"file"){
         return Err("task create requires --output local-git|file".into());
@@ -91,7 +91,8 @@ fn task_from_args_inner(
         return Err("task create explicit routing requires --model".into());
     }
     let mut routing=if model.is_empty(){Value::Null}else{
-        json!({"provider":arg(args,"--provider","openai"),"model":model,
+        json!({"provider":arg(args,"--provider",
+                if adapter==crate::claude_harness::ADAPTER{crate::claude_harness::PROVIDER}else{"openai"}),"model":model,
             "decidedBy":"cli","decidedAt":now})
     };
     if !model.is_empty(){

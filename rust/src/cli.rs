@@ -352,8 +352,8 @@ pub fn task_update_request(
     }
     if has_arg(args,"--adapter"){
         let adapter=arg(args,"--adapter","");
-        if !matches!(adapter,"codex"){
-            return Err("--adapter must be codex (use --profile neo for ChatGPT-backed execution)".into());
+        if !crate::claude_harness::is_model_adapter(adapter){
+            return Err("--adapter must be codex or claude (use codex --profile neo for ChatGPT-backed execution)".into());
         }
         candidate["adapter"]=json!(adapter);
         // An adapter switch cannot retain a route/selection bound to the previous worker.

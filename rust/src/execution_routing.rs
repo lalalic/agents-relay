@@ -319,6 +319,8 @@ pub fn discover_execution_routes(
         let reasons=worker_gate_reasons(worker,requirements);
         let discovered=if field(worker,"adapter")=="codex" {
             codex_profile_candidates(home,usage,now_ms)
+        }else if field(worker,"adapter")==crate::claude_harness::ADAPTER {
+            crate::claude_harness::profile_candidates(&crate::claude_harness::claude_home(home))
         }else{discover_model_candidates(worker,registered,usage,home,now_ms)};
         let defaults=profile_defaults(&discovered);
         configured_defaults.insert(field(worker,"workerId").into(),defaults.clone());
@@ -524,15 +526,21 @@ pub fn route_execution_with_choice(
     if discovery.routes.is_empty(){
         return Err("No executable worker+model route satisfies authoritative constraints".into());
     }
-    let fallback=if discovery.routes.iter().all(|r|
-        r.pointer("/worker/adapter").and_then(Value::as_str)==Some("codex")){
-        let models:Vec<Value>=discovery.routes.iter().map(|r|r["model"].clone()).collect();
+    // Claude is an additional choice, never a change to the existing
+    // deterministic Codex fallback. It is the fallback only when alone.
+    let is_claude=|r:&&Value|r.pointer("/worker/adapter").and_then(Value::as_str)
+        ==Some(crate::claude_harness::ADAPTER);
+    let mut native:Vec<Value>=discovery.routes.iter().filter(|r|!is_claude(r)).cloned().collect();
+    if native.is_empty(){native=discovery.routes.clone();}
+    let fallback=if native.iter().all(|r|crate::claude_harness::is_model_adapter(
+        r.pointer("/worker/adapter").and_then(Value::as_str).unwrap_or(""))){
+        let models:Vec<Value>=native.iter().map(|r|r["model"].clone()).collect();
         let chosen=deterministic_model(&models,
             options.pointer("/taskFacts/task/kind").and_then(Value::as_str),
             &discovery.policy["policy"]);
-        discovery.routes.iter().find(|r|r["model"]==chosen)
+        native.iter().find(|r|r["model"]==chosen)
             .cloned().expect("ranked route must be eligible")
-    }else{fallback_route(&discovery.routes).expect("routes checked non-empty")};
+    }else{fallback_route(&native).expect("routes checked non-empty")};
     let mode=options.get("decisionMode").and_then(Value::as_str).unwrap_or("off");
     // Rank existing *eligible* routes only: no new model, runtime, or provider
     // is enabled by a preference. An authenticated typed choice wins below.
@@ -593,6 +601,9 @@ pub fn route_execution_with_choice(
                     return Err(format!("Selected model {}/{} does not support requested reasoning {requested}",field(&selected["model"],"provider"),field(&selected["model"],"model")));
                 }
             }
+        }
+        if field(&selected["worker"],"adapter")==crate::claude_harness::ADAPTER {
+            crate::claude_harness::effort(&requested)?;
         }
         if source!="selected" {
             let verified=selected["model"].get("supportedReasoningLevels").is_some();

@@ -138,7 +138,9 @@ pub fn compatible_thread<'a>(record: &'a Value, route: &Value) -> Option<&'a str
 /// Revision Tasks share the original successful worker conversation but own
 /// a fresh execution lease. Never silently discard a known bound thread.
 pub(crate) fn inherit_revision_thread(prior:&Value,revision:&mut Value)->Result<(),String>{
-    if field(prior,"adapter")!="codex" || !valid_thread_id(field(prior,"threadId")) {return Ok(());}
+    if !crate::claude_harness::is_model_adapter(field(prior,"adapter")) || !valid_thread_id(field(prior,"threadId")) {return Ok(());}
+    // A conversation can only continue in the harness that created it.
+    if field(prior,"adapter")!="codex" { revision["adapter"]=prior["adapter"].clone(); }
     revision["threadId"]=prior["threadId"].clone();
     if let Some(binding)=prior.get("threadRoute") { revision["threadRoute"]=binding.clone(); }
     // Older successful Tasks may have a thread ID without a verified route.

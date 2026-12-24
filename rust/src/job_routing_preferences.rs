@@ -26,8 +26,8 @@ pub fn validate(value: &Value) -> Result<(), String> {
                 "Job routing preference {key} must be a nonempty exact identifier"
             ));
         };
-        if key == "adapter" && !matches!(s, "codex") {
-            return Err("--prefer-adapter must be codex (use --profile neo for ChatGPT-backed execution)".into());
+        if key == "adapter" && !crate::claude_harness::is_model_adapter(s) {
+            return Err("--prefer-adapter must be codex or claude (use codex --profile neo for ChatGPT-backed execution)".into());
         }
     }
     Ok(())

@@ -39,7 +39,7 @@ fn is_browser(v:&Value)->bool{
     matches!(field(v,"adapter"),"chatgpt"|"z")
 }
 fn is_worker(v:&Value)->bool{
-    matches!(field(v,"adapter"),"codex"|"chatgpt"|"z"|"script")
+    matches!(field(v,"adapter"),"codex"|"claude"|"chatgpt"|"z"|"script")
 }
 fn timestamp(event:&Value)->String {
     event.get("timestamp").and_then(Value::as_str)

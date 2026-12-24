@@ -177,7 +177,7 @@ pub fn needs_lifecycle_reconciliation(
     Ok(tasks.iter().any(|t|{
         matches!(field(t,"state"),"RUNNING"|"QUEUED")
         &&t.get("executionId").is_some_and(|v|!v.is_null())
-        &&matches!(field(t,"adapter"),"codex"|"script")
+        &&matches!(field(t,"adapter"),"codex"|"claude"|"script")
     }))
 }
 pub fn active_worker_slots(job:&Value)->usize{
@@ -355,7 +355,7 @@ impl RepositoryWorkerPool{
                 let process_check=rows(&local,"tasks").iter().any(|t|
                     matches!(field(t,"state"),"RUNNING"|"QUEUED")
                     &&!field(t,"executionId").is_empty()
-                    &&matches!(field(t,"adapter"),"codex"|"script"));
+                    &&matches!(field(t,"adapter"),"codex"|"claude"|"script"));
                 let allowance=if ready>0||process_check{
                     capacity.min(ready.max(1))
                 }else{0};

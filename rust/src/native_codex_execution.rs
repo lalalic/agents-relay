@@ -1,6 +1,7 @@
 //! Rust-owned non-browser Codex Model Worker; Node CodexAdapter parity.
 //! Provider process exit is NOT a Graph task.started/completed receipt.
 use crate::{
+    claude_harness,
     execution_process_tracker::monitor_execution_process,
     native_codex_thread::{
         build_codex_turn_args, compatible_thread, persist_task_thread, worker_turn_layers,
@@ -32,8 +33,12 @@ pub fn native_codex_managed_prompt(
     project: &Path,
     roots: &WorkerContextRoots,
 ) -> Result<crate::agent_prompt_builder::PromptLayers, String> {
-    let adapters = vec![json!({"name":"codex","id":"codex",
-        "capabilities":["model","codex","local_repo","iterative_tools"]})];
+    let adapters = vec![if field(task, "adapter") == claude_harness::ADAPTER {
+        crate::worker_routing::native_claude_worker()
+    } else {
+        json!({"name":"codex","id":"codex",
+            "capabilities":["model","codex","local_repo","iterative_tools"]})
+    }];
     worker_managed_prompt(db, job, task, project, roots, &adapters)
 }
 /// A Codex Model can ask the independent Host for real human review and
@@ -49,8 +54,9 @@ pub fn valid_codex_review_handoff(task: &Value, execution_id: &str) -> bool {
         && field(binding, "revision") == execution_id
 }
 
-/// Exactly one leased generation and an explicitly configured absolute
-/// Codex binary. Never claim Task success merely from process exit code 0.
+/// Codex and Claude Workers share this path; only argv, global rules and the
+/// stdout dialect differ. Exactly one leased generation and an explicitly
+/// configured absolute executable. Never claim Task success merely from process exit code 0.
 pub fn execute_claimed_codex(
     db: &Path,
     job: &Value,
@@ -65,7 +71,7 @@ pub fn execute_claimed_codex(
     if job_id.is_empty()
         || task_id.is_empty()
         || execution_id.is_empty()
-        || field(task, "adapter") != "codex"
+        || !claude_harness::is_model_adapter(field(task, "adapter"))
         || field(task, "state") != "QUEUED"
     {
         return Err("Codex Worker requires exactly one committed Task lease".into());
@@ -88,11 +94,18 @@ pub fn execute_claimed_codex(
     // must be assembled BEFORE provider launch. Raw task.input alone loses
     // start/progress/terminal event instructions, making real Codex exit an
     // unverified lease even when the implementation is correct.
-    let setup = crate::codex_context_builder::ensure_global(&roots.codex_home, &roots.global)?;
-    if setup != crate::codex_context_builder::SetupOutcome::AlreadyConfigured {
-        eprintln!("Codex Harness Global AGENTS.md configured: {setup:?}");
+    let claude = field(task, "adapter") == claude_harness::ADAPTER;
+    if !claude {
+        let setup = crate::codex_context_builder::ensure_global(&roots.codex_home, &roots.global)?;
+        if setup != crate::codex_context_builder::SetupOutcome::AlreadyConfigured {
+            eprintln!("Codex Harness Global AGENTS.md configured: {setup:?}");
+        }
     }
-    let layers = native_codex_managed_prompt(db, job, task, project, roots)?;
+    let mut layers = native_codex_managed_prompt(db, job, task, project, roots)?;
+    if claude {
+        layers = claude_harness::with_global_rules(&layers, &roots.global)?;
+    }
+    let claude_home = claude.then(|| claude_harness::claude_home(&roots.codex_home));
     let cwd = project.to_str().ok_or("Codex project path is not UTF-8")?;
     // The operator explicitly authorizes native Codex Workers to run with
     // unrestricted filesystem/network access and without approval prompts.
@@ -120,6 +133,7 @@ pub fn execute_claimed_codex(
             executable,
             project,
             cwd,
+            claude_home.as_deref(),
             route,
             prior.as_deref(),
             resume.as_deref(),
@@ -254,6 +268,7 @@ fn run_codex_turn(
     executable: &Path,
     project: &Path,
     cwd: &str,
+    claude_home: Option<&Path>,
     route: &Value,
     prior_thread: Option<&str>,
     resume_thread: Option<&str>,
@@ -268,7 +283,10 @@ fn run_codex_turn(
             return Err("Corrective Codex turn lost its execution or thread fence".into());
         }
     }
-    let args = build_codex_turn_args(route, cwd, resume_thread, layers)?;
+    let args = match claude_home {
+        Some(home) => claude_harness::build_turn_args(route, home, resume_thread, layers)?,
+        None => build_codex_turn_args(route, cwd, resume_thread, layers)?,
+    };
     let refs = args.iter().map(String::as_str).collect::<Vec<_>>();
     let mut manager = OwnedProcessManager::default();
     let child = manager.spawn_owned_process_piped(
@@ -334,6 +352,7 @@ fn run_codex_turn(
     let prior = prior_thread.map(str::to_owned);
     let resume = resume_thread.map(str::to_owned);
     let launched_route = route.clone();
+    let mut claude_stream = claude_home.map(|_| claude_harness::StreamTranslator::default());
     let output_thread = thread::spawn(move || {
         let mut facts = CodexTurnFacts::new();
         let mut recorded = resume;
@@ -361,7 +380,15 @@ fn run_codex_turn(
                     continue;
                 }
             };
-            if let Some(id) = facts.observe(line) {
+            let observed = match claude_stream.as_mut() {
+                None => facts.observe(line),
+                Some(stream) => stream
+                    .translate(line)
+                    .iter()
+                    .filter_map(|event| facts.observe(event))
+                    .last(),
+            };
+            if let Some(id) = observed {
                 match recorded.as_deref() {
                     None => match persist_task_thread(
                         &db_for_thread,

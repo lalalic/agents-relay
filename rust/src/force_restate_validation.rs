@@ -40,7 +40,7 @@ fn satisfies_worker(candidate: &Value, requirements: &Value) -> bool {
 }
 fn eligible_worker_route(task:&Value,candidates:&[Value])->bool {
     let adapter=text(task,"adapter");
-    if !matches!(adapter,"codex"|"chatgpt"|"z") {return false;}
+    if !matches!(adapter,"codex"|"claude"|"chatgpt"|"z") {return false;}
     let requirements=task.get("workerRequirements").cloned().unwrap_or_else(||json!({
         "capabilities":task.get("capabilities").cloned().unwrap_or(json!([]))
     }));

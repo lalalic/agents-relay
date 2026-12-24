@@ -333,6 +333,7 @@ pub mod cli_job_create;
 pub mod script_task_adapter;
 pub mod native_script_worker;
 pub mod native_script_execution;
+pub mod claude_harness;
 pub mod native_codex_execution;
 pub mod native_codex_thread;
 pub mod codex_permissions;

@@ -44,6 +44,7 @@ pub fn running_worker(task: &Value) -> Option<&'static str> {
     match effective_adapter(task).as_str() {
         Some("chatgpt") => Some("chatgpt"),
         Some("codex") => Some("codex"),
+        Some("claude") => Some("claude"),
         _ => None,
     }
 }
@@ -58,6 +59,7 @@ pub fn summarize_runtime(jobs: &[Value], now_ms: i64) -> Value {
     let mut running_tasks = 0usize;
     let mut chatgpt = 0usize;
     let mut codex = 0usize;
+    let mut claude = 0usize;
     let mut models: HashMap<String, usize> = HashMap::new();
     let mut running = Vec::new();
     for job in jobs {
@@ -77,6 +79,7 @@ pub fn summarize_runtime(jobs: &[Value], now_ms: i64) -> Value {
             match running_worker(task) {
                 Some("chatgpt") => chatgpt += 1,
                 Some("codex") => codex += 1,
+                Some("claude") => claude += 1,
                 _ => {}
             }
             if let Some(model) = task
@@ -102,5 +105,5 @@ pub fn summarize_runtime(jobs: &[Value], now_ms: i64) -> Value {
         .map(|(model, count)| json!({"model":model,"count":count}))
         .collect::<Vec<_>>();
     json!({"activeJobs":active_jobs,"runningTasks":running_tasks,
-        "workers":{"chatgpt":chatgpt,"codex":codex},"models":models,"running":running})
+        "workers":{"chatgpt":chatgpt,"codex":codex,"claude":claude},"models":models,"running":running})
 }

@@ -147,6 +147,7 @@ pub struct DaemonWorkerFailurePorts {
     pub profile_home: Option<PathBuf>,
     pub policy_path: Option<PathBuf>,
     pub rules_path: Option<PathBuf>,
+    pub model_workers: Vec<Value>,
     pub live: Arc<Mutex<DaemonLiveWorkers>>,
     pub state: Arc<DaemonFailureState>,
 }
@@ -169,6 +170,7 @@ impl DaemonWorkerFailurePorts {
             profile_home,
             policy_path:None,
             rules_path:None,
+            model_workers:vec![crate::worker_routing::native_codex_worker()],
             live,
             state,
         }
@@ -176,6 +178,11 @@ impl DaemonWorkerFailurePorts {
     pub fn with_routing_policy(mut self,policy:PathBuf,rules:PathBuf)->Self{
         self.policy_path=Some(policy);
         self.rules_path=Some(rules);
+        self
+    }
+    /// Workers this daemon can actually launch as a recovery route.
+    pub fn with_model_workers(mut self,workers:Vec<Value>)->Self{
+        self.model_workers=workers;
         self
     }
     fn store(&self) -> Result<SQLiteRelayStore, String> {
@@ -200,7 +207,7 @@ impl WorkerFailurePorts for DaemonWorkerFailurePorts {
     }
     fn has_safe_alternative(&mut self, task: Option<&Value>, _agents: &[Value],
         usage: Option<&Value>) -> Result<bool, String> {
-        if let Some(task)=task.filter(|task|field(task,"adapter")=="codex") {
+        if let Some(task)=task.filter(|task|crate::claude_harness::is_model_adapter(field(task,"adapter"))) {
             let Some(home)=self.profile_home.as_ref()else{return Ok(false)};
             let Some(policy_path)=self.policy_path.as_ref()else{return Ok(false)};
             let Some(rules_path)=self.rules_path.as_ref()else{return Ok(false)};
@@ -212,7 +219,7 @@ impl WorkerFailurePorts for DaemonWorkerFailurePorts {
             let requirements=task.get("workerRequirements").cloned().unwrap_or(json!({"capabilities":["model"]}));
             let options=json!({"usage":usage,"excludedRoutes":excluded});
             let discovery=crate::execution_routing::discover_execution_routes(
-                &[crate::worker_routing::native_codex_worker()],&requirements,&options,
+                &self.model_workers,&requirements,&options,
                 home,policy_path,rules_path,now_ms())?;
             return Ok(!discovery.routes.is_empty());
         }

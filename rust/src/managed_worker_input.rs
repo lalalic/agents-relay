@@ -30,7 +30,7 @@ where
     F: FnMut(&Value, &str) -> Result<Value, String>,
 {
     let adapter = text(task, "adapter");
-    if adapter != "codex" {
+    if !crate::claude_harness::is_model_adapter(adapter) {
         return Err(format!("Unsupported managed Worker harness: {adapter}"));
     }
     if !truthy(&job["repository"]) {

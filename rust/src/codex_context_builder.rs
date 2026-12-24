@@ -12,7 +12,7 @@ pub enum SetupOutcome {
     LinkCreated,
     EmptyFileBackedUp,
 }
-fn canonical_source(global_home: &Path) -> Result<PathBuf, String> {
+pub(crate) fn canonical_source(global_home: &Path) -> Result<PathBuf, String> {
     if !global_home.is_absolute() {
         return Err("Global Agent root must be absolute".into());
     }

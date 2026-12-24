@@ -135,7 +135,7 @@ impl Reconciler{
             return Ok(());
         }
         for stale in tasks(&initial).iter().filter(|task|
-            matches!(field(task,"adapter"),"codex"|"script")
+            matches!(field(task,"adapter"),"codex"|"claude"|"script")
             &&matches!(field(task,"state"),"RUNNING"|"QUEUED")
             &&!field(task,"executionId").is_empty()
             &&field(task,"kind")!="planner"){
@@ -645,7 +645,7 @@ impl Reconciler{
             ||job_has_conflicting_execution(job,&task){
             return Ok(None);
         }
-        if matches!(field(&task,"adapter"),"codex"|"chatgpt"|"z")
+        if matches!(field(&task,"adapter"),"codex"|"claude"|"chatgpt"|"z")
             &&task.get("routing").is_none_or(Value::is_null){
             return Err(format!("Task {task_id} requires routing metadata before launch"));
         }
