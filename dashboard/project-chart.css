@@ -17,6 +17,23 @@
 .project-chart .pc-t-choice polygon { fill: #fff9db; stroke: #c9a200; }
 .project-chart .pc-t-end rect { fill: #eef1f4; stroke: #9aa9bb; }
 .project-chart .pc-t-step rect { stroke-dasharray: 3 2; }
+/* Relay workflow graphs and the JEL (parse kind 'graph'). */
+.project-chart .pc-t-state rect { fill: #f2f7ff; stroke: #4a78b8; stroke-width: 1.4; }
+.project-chart .pc-t-graph rect { fill: #eef9fb; stroke: #2f8fa3; stroke-width: 1.4; }
+.project-chart .pc-t-effect rect { fill: #fff6ef; stroke: #c9773b; }
+.project-chart .pc-t-code rect { fill: #f4f4f6; stroke: #6c6f7d; }
+.project-chart .pc-t-contract rect { fill: #fbf3ff; stroke: #9a5cc2; }
+.project-chart .pc-c-exception rect, .project-chart .pc-c-exception polygon { fill: #fff5f4; stroke: #c0392b; }
+.project-chart .pc-c-jelFailed rect, .project-chart .pc-c-jelFailed polygon, .project-chart .jel-failed rect { fill: #fff1f0; stroke: #c0392b; stroke-width: 2; }
+.project-chart .pc-c-jelRetry rect, .project-chart .jel-retry rect { fill: #fff8e6; stroke: #d97706; stroke-width: 2; }
+.project-chart .pc-c-jelTroubleshooter rect, .project-chart .jel-troubleshooter rect { fill: #f6f1ff; stroke: #7c3aed; stroke-width: 2; }
+.project-chart .pc-c-jelReviewer rect, .project-chart .jel-review rect { fill: #eefaf3; stroke: #1f7a4d; stroke-width: 2; }
+.project-chart .pc-link rect, .project-chart .pc-link polygon { stroke-width: 2; }
+.project-chart .pc-link text { fill: #2367b1; }
+.project-chart .drillable, .project-chart .jel-inspectable { cursor: pointer; }
+.project-chart .drillable:focus-visible, .project-chart .jel-inspectable:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
+.project-chart .drillable:hover rect, .project-chart .drillable:hover polygon, .project-chart .jel-inspectable:hover rect { stroke: #2563eb; }
+.project-chart .pc-edge.dotted path { stroke-dasharray: 5 4; }
 
 .project-chart .pc-edge path { fill: none; stroke: #9aa9bb; stroke-width: 1.2; }
 .project-chart .pc-head { fill: #9aa9bb; }

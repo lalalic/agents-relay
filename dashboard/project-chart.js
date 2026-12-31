@@ -19,11 +19,12 @@
 (function (root) {
   'use strict';
 
-  const TYPES = ['agent', 'action', 'script', 'model', 'skill', 'gate', 'guard', 'choice'];
+  // The last five are Relay workflow graph labels (state:, graph:, effect:, code:, contract:).
+  const TYPES = ['agent', 'action', 'script', 'model', 'skill', 'gate', 'guard', 'choice', 'state', 'graph', 'effect', 'code', 'contract'];
   const DECISIONS = new Set(['gate', 'guard', 'choice']);
   const HEADER = /^(?:flowchart|graph)\s+(TD|TB|BT|LR|RL)\b/;
   const SKIP = /^(?:%%|classDef\b|class\b|style\b|linkStyle\b|click\b|subgraph\b|end\b|direction\b|accTitle\b|accDescr\b)/;
-  const ARROW = /\s*(?:-->|-\.->|==>|---|-\.-|===)(?:\|([^|]*)\|)?\s*/g;
+  const ARROW = /\s*(-->|-\.->|==>|---|-\.-|===)(?:\|([^|]*)\|)?\s*/g;
   const NODE = /^([A-Za-z_][\w-]*)\s*(\(\[|\[\[|\[\(|\(\(|\[|\(|\{\{|\{|>)?(.*)$/;
   const CLOSE = { '([': '])', '[[': ']]', '[(': ')]', '((': '))', '[': ']', '(': ')', '{{': '}}', '{': '}', '>': ']' };
   const SHAPE = { '([': 'terminal', '((': 'terminal', '{': 'diamond', '{{': 'diamond' };
@@ -38,7 +39,10 @@
   function readNode(text, nodes, problems, line) {
     const m = NODE.exec(text.trim());
     if (!m || !m[1]) { problems.push({ level: 'warn', line, text: `Unreadable node: ${text.trim()}` }); return null; }
-    const [, id, open, rest] = m;
+    let [, id, open, rest] = m;
+    // A trailing :::name gives the node a class, as in Mermaid.
+    const tagged = /:::([A-Za-z_][\w-]*)\s*$/.exec(rest);
+    if (tagged) rest = rest.slice(0, tagged.index);
     const known = nodes.get(id) || { id, label: id, type: null, detail: id, shape: 'box', order: nodes.size };
     if (open) {
       const close = CLOSE[open], end = rest.lastIndexOf(close);
@@ -47,21 +51,31 @@
       const t = typeOf(label);
       Object.assign(known, { label, type: t.type, detail: t.detail, shape: SHAPE[open] || 'box' });
     }
+    if (tagged) (known.classes = known.classes || []).push(tagged[1]);
     nodes.set(id, known);
     return known;
   }
 
   /**
    * Parse a flowchart. kind 'dag' expects agent-bound nodes and no cycles;
-   * kind 'agent' expects typed nodes and allows loops.
-   * Returns { direction, nodes:[{id,label,type,detail,shape}], edges:[{from,to,label}], problems }.
+   * kind 'agent' expects typed nodes and allows loops; kind 'graph' (Relay
+   * workflow graphs, the JEL) checks neither.
+   * Returns { kind, direction, nodes:[{id,label,type,detail,shape,classes?,link?}],
+   * edges:[{from,to,label,dotted}], problems }. `class a,b name` and `id:::name`
+   * give nodes classes; `click id href "target"` gives a node a link.
    */
   function parseFlow(text, kind = 'agent') {
-    const nodes = new Map(), edges = [], problems = [];
-    let direction = null;
+    const nodes = new Map(), edges = [], problems = [], classes = [], links = [];
+    let direction = null, front = false;
     String(text == null ? '' : text).split('\n').forEach((raw, i) => {
       const line = i + 1, body = raw.replace(/%%.*$/, '').trim().replace(/;$/, '');
+      // Leading YAML frontmatter (--- title/description ---).
+      if (!direction && (front || (body === '---' && i === 0))) { if (body === '---' && i > 0) front = false; else front = true; return; }
       if (!body) return;
+      const cls = /^class\s+([\w,\s-]+?)\s+([A-Za-z_][\w-]*)$/.exec(body);
+      if (cls) { for (const id of cls[1].split(/\s*,\s*/)) classes.push([id, cls[2]]); return; }
+      const click = /^click\s+([A-Za-z_][\w-]*)\s+(?:href\s+)?"([^"]+)"/.exec(body);
+      if (click) { links.push([click[1], click[2]]); return; }
       if (!direction) {
         const h = HEADER.exec(body);
         if (h) { direction = h[1] === 'TB' ? 'TD' : h[1]; return; }
@@ -72,19 +86,22 @@
       const parts = [], labels = [];
       let last = 0, m;
       ARROW.lastIndex = 0;
-      while ((m = ARROW.exec(body))) { parts.push(body.slice(last, m.index)); labels.push((m[1] || '').trim()); last = ARROW.lastIndex; }
+      const kinds = [];
+      while ((m = ARROW.exec(body))) { parts.push(body.slice(last, m.index)); kinds.push(m[1]); labels.push((m[2] || '').trim()); last = ARROW.lastIndex; }
       parts.push(body.slice(last));
       const groups = parts.map(p => p.split(/\s*&\s*/).map(t => readNode(t, nodes, problems, line)).filter(Boolean));
       for (let g = 1; g < groups.length; g++)
-        for (const a of groups[g - 1]) for (const b of groups[g]) edges.push({ from: a.id, to: b.id, label: labels[g - 1] || '' });
+        for (const a of groups[g - 1]) for (const b of groups[g]) edges.push({ from: a.id, to: b.id, label: labels[g - 1] || '', dotted: kinds[g - 1].includes('.') });
     });
+    for (const [id, name] of classes) { const n = nodes.get(id); if (n) (n.classes = n.classes || []).push(name); }
+    for (const [id, target] of links) { const n = nodes.get(id); if (n) n.link = target; }
     if (!direction) problems.push({ level: 'error', line: null, text: 'The chart is empty' });
     else if (!nodes.size) problems.push({ level: 'error', line: null, text: 'The chart has no nodes' });
     const list = [...nodes.values()];
     if (kind === 'dag') {
       for (const n of list) if (n.type !== 'agent') problems.push({ level: 'warn', line: null, text: `${n.id} is not bound to an agent (write ${n.id}[agent:name])` });
       if (backEdges(list, edges).size) problems.push({ level: 'error', line: null, text: 'The DAG has a cycle' });
-    } else {
+    } else if (kind === 'agent') {
       for (const n of list) if (!n.type && n.shape !== 'terminal') problems.push({ level: 'warn', line: null, text: `${n.id} has no type (action:, script:, model:, skill:, gate:, guard:, choice:)` });
       for (const n of list) {
         if (!DECISIONS.has(n.type)) continue;
@@ -92,7 +109,7 @@
         if (n.type !== 'gate' && outs.length && outs.some(e => !e.label)) problems.push({ level: 'warn', line: null, text: `${n.id}: name each exit of a ${n.type} (-->|label|)` });
       }
     }
-    return { direction: direction || 'TD', nodes: list.map(({ order, ...n }) => n), edges, problems };
+    return { kind, direction: direction || 'TD', nodes: list.map(({ order, ...n }) => n), edges, problems };
   }
 
   /** The agent's flowchart from its agent.md: the first mermaid block under a Flow heading, else the first mermaid block. */
@@ -261,7 +278,7 @@
     return out;
   }
 
-  const ICON = { action: '⚡', script: '▶', model: '✦', skill: '◆', gate: '✋', guard: '?', choice: '⑂', agent: '' };
+  const ICON = { action: '⚡', script: '▶', model: '✦', skill: '◆', gate: '✋', guard: '?', choice: '⑂', agent: '', state: '○', graph: '⧉', effect: '↯', code: '‹›', contract: '§' };
   const LEAF_H = 30, PAD = 12, HEAD = 30;
 
   function leafSize(n) {
@@ -282,7 +299,7 @@
     flow.edges.forEach((e, i) => {
       const a = lay.at.get(e.from), b = lay.at.get(e.to);
       if (!a || !b) return;
-      const cls = `pc-edge${taken(e) ? ' taken' : ''}`;
+      const cls = `pc-edge${taken(e) ? ' taken' : ''}${e.dotted ? ' dotted' : ''}`;
       let d, x2, y2, angle, lx, ly;
       if (e.from === e.to) {
         const x = ox + a.x + a.w, y = oy + a.y + a.h / 2;
@@ -315,9 +332,10 @@
     return parts;
   }
 
-  function drawLeaf(n, box, ox, oy, state, prefix) {
+  function drawLeaf(n, box, ox, oy, state, prefix, plain) {
     const x = ox + box.x, y = oy + box.y, { w } = box, hgt = box.h;
-    const cls = `pc-node pc-t-${n.type || (n.shape === 'terminal' ? 'end' : 'step')}${state ? ` pc-s-${state}` : ''}`;
+    const extra = (n.classes || []).map(c => ` pc-c-${String(c).replace(/[^\w-]/g, '')}`).join('') + (n.link ? ' pc-link' : '');
+    const cls = `pc-node pc-t-${n.type || (n.shape === 'terminal' ? 'end' : plain ? 'plain' : 'step')}${state ? ` pc-s-${state}` : ''}${extra}`;
     const label = n.type ? n.detail : n.label;
     let shape;
     if (n.shape === 'terminal') shape = h('rect', { x, y, width: w, height: hgt, rx: hgt / 2 });
@@ -418,7 +436,7 @@
   function renderFlow(flow, st, prefix = '') {
     st = st || { states: {}, path: [] };
     const lay = layout(flow, leafSize, { gapMain: 24, gapCross: 16 }), M = 8;
-    const parts = [...drawEdges(flow, lay, M, M, innerTaken(st), prefix), ...flow.nodes.map(n => drawLeaf(n, lay.at.get(n.id), M, M, st.states[n.id], prefix))];
+    const parts = [...drawEdges(flow, lay, M, M, innerTaken(st), prefix), ...flow.nodes.map(n => drawLeaf(n, lay.at.get(n.id), M, M, st.states[n.id], prefix, flow.kind === 'graph'))];
     return h('svg', { class: 'project-chart', width: Math.ceil(lay.w + M * 2), height: Math.ceil(lay.h + M * 2), viewBox: `0 0 ${Math.ceil(lay.w + M * 2)} ${Math.ceil(lay.h + M * 2)}`, role: 'img', 'aria-label': `Agent chart, ${flow.nodes.length} steps` }, ...parts);
   }
 
