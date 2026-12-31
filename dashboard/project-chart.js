@@ -217,7 +217,8 @@
   function jobStatus(dag, tasks, steps) {
     const nodes = {}, inner = {};
     for (const t of tasks || []) {
-      const id = t.dagNode || null;
+      // Relay stores dagNode as {nodeId, parentTaskId, graphHash, executor}; a bare id is accepted too.
+      const id = typeof t.dagNode === 'string' ? t.dagNode : (t.dagNode && t.dagNode.nodeId) || null;
       if (!id) continue;
       const s = TASK_STATE[String(t.state || '').toUpperCase()] || 'pending';
       // A retried node keeps its most advanced state.
