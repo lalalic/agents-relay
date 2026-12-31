@@ -279,3 +279,8 @@
 .dialog-markdown table { display:block; max-width:100%; overflow-x:auto; border-collapse:collapse; margin:.6rem 0; }
 .dialog-markdown th,.dialog-markdown td { padding:.4rem .65rem; border:1px solid var(--border); text-align:left; }
 .dialog-markdown hr { border:0; border-top:1px solid var(--border); margin:1rem 0; }
+.job-chart { margin-top:.6rem; }
+.job-chart-head { display:flex; align-items:center; gap:.6rem; justify-content:space-between; }
+.job-chart .project-chart-scroll { max-height:70vh; }
+.job-chart .project-chart .pc-group { cursor:pointer; }
+.job-chart-summary { margin:.2rem 0; }

@@ -579,7 +579,7 @@ function renderTaskDetail(task){
   const routing=task.routing||{};const groups=element('div','detail-groups');groups.append(field('Kind',task.kind||'work'),taskStateField(task),...(task.state==='FAILED'&&task.resolution?.state?[field('Resolution state',task.resolution.state),field('Resolution path',task.resolution.path||'—'),field('Resolution target',task.resolution.targetTaskId||'—')]:[]),field('Project / agent',value(task.projectName)+' / '+value(task.agentName)),field('Parent task',task.parentTaskId||'root'),...(task.resolutionClassification?[field('Resolution classification',task.resolutionClassification.kind),field('Resolution target',task.resolutionClassification.targetTaskId),field('Resolution evidence',task.resolutionClassification.evidence),field('Resolution reason',task.resolutionClassification.reason)]:[]),field('Adapter',task.adapter),field('Provider / model',value(routing.provider)+' / '+value(routing.model)),field('Reasoning / profile',value(routing.reasoning||routing.profile)),field('Attempt',attemptBudget(task)),field('Dependencies',Array.isArray(task.dependencies)&&task.dependencies.length?task.dependencies.join(', '):'none'),chatField(task));
   if(task.reviewHeadSha&&job)groups.append(commitField('HEAD commit',job,task.reviewHeadSha));const graph=agentGraphField(task);if(graph)groups.append(graph);if(task.plannerResult)groups.append(field('Objective status',task.plannerResult.objective_status),markdownField('Assessment',task.plannerResult.assessment));if(task.error)groups.append(field('Error',task.error));taskDetailRoot.append(groups);
 }
-function reviewStatus(job){const review=job?.review;if(!review)return 'Not started';if(review.outcome==='approved'&&review.headSha===job.headSha)return 'MERGE READY · approved';const stale=Array.isArray(job?.tasks)&&job.tasks.some(task=>['reviewer','job-acceptance-reviewer'].includes(task.agentName)&&task.reviewHeadSha&&job.headSha&&task.reviewHeadSha!==job.headSha);if(stale)return 'STALE · awaiting review';return String(review.outcome||'pending').replace('_',' ').toUpperCase();}function renderSelectedJob(){jobDetail.replaceChildren();const job=selected();if(!job){selectedJobTitle.textContent='';selectedJobTitle.removeAttribute('title');selectedJobTitle.removeAttribute('aria-label');jobJelButton.disabled=jobReportButton.disabled=jobObjectiveButton.disabled=true;jobDetail.append(element('div','empty',text('No durable jobs discovered.')));buildTree([]);renderTaskDetail(null);return;}selectedJobTitle.textContent=value(job.title||job.id);selectedJobTitle.title=selectedJobTitle.textContent;selectedJobTitle.setAttribute('aria-label',selectedJobTitle.textContent);jobJelButton.disabled=jobReportButton.disabled=jobObjectiveButton.disabled=false;if(jobSelectionKey(job)!==selectedJob){selectedJob=jobSelectionKey(job);selectedTaskId=null;eventTaskId=null;clearEvents();rememberSelection();}const summary=element('div','job-summary');summary.append(jobStateField(job),field('Runtime status',job.runtimeStatus||'IDLE'),field('Review',job.reviewEnabled===false?'Not required':reviewStatus(job)),field('Repository',job.repository||'—'));jobDetail.append(summary);const selectedTask=(job.tasks||[]).find(task=>task.id===selectedTaskId)||null;if(selectedTaskId&&!selectedTask){selectedTaskId=null;eventTaskId=null;clearEvents();rememberSelection();}buildTree(job.tasks||[]);renderTaskDetail(selectedTask);renderEventScope();}function renderAll(){jobs.sort(compareJobs);syncFilters();renderJobList();renderSelectedJob();syncEventOutputLinks();syncMobileJobsView();}
+function reviewStatus(job){const review=job?.review;if(!review)return 'Not started';if(review.outcome==='approved'&&review.headSha===job.headSha)return 'MERGE READY · approved';const stale=Array.isArray(job?.tasks)&&job.tasks.some(task=>['reviewer','job-acceptance-reviewer'].includes(task.agentName)&&task.reviewHeadSha&&job.headSha&&task.reviewHeadSha!==job.headSha);if(stale)return 'STALE · awaiting review';return String(review.outcome||'pending').replace('_',' ').toUpperCase();}function renderSelectedJob(){jobDetail.replaceChildren();const job=selected();if(!job){selectedJobTitle.textContent='';selectedJobTitle.removeAttribute('title');selectedJobTitle.removeAttribute('aria-label');jobJelButton.disabled=jobReportButton.disabled=jobObjectiveButton.disabled=true;jobDetail.append(element('div','empty',text('No durable jobs discovered.')));buildTree([]);renderTaskDetail(null);return;}selectedJobTitle.textContent=value(job.title||job.id);selectedJobTitle.title=selectedJobTitle.textContent;selectedJobTitle.setAttribute('aria-label',selectedJobTitle.textContent);jobJelButton.disabled=jobReportButton.disabled=jobObjectiveButton.disabled=false;if(jobSelectionKey(job)!==selectedJob){selectedJob=jobSelectionKey(job);selectedTaskId=null;eventTaskId=null;clearEvents();rememberSelection();}const summary=element('div','job-summary');summary.append(jobStateField(job),field('Runtime status',job.runtimeStatus||'IDLE'),field('Review',job.reviewEnabled===false?'Not required':reviewStatus(job)),field('Repository',job.repository||'—'));jobDetail.append(summary);renderJobChart(job);const selectedTask=(job.tasks||[]).find(task=>task.id===selectedTaskId)||null;if(selectedTaskId&&!selectedTask){selectedTaskId=null;eventTaskId=null;clearEvents();rememberSelection();}buildTree(job.tasks||[]);renderTaskDetail(selectedTask);renderEventScope();}function renderAll(){jobs.sort(compareJobs);syncFilters();renderJobList();renderSelectedJob();syncEventOutputLinks();syncMobileJobsView();}
 function isCompleteUnmerged(job){return job.runtimeStatus==='MERGE_PENDING';}
 function compareJobs(a,b){const lifecycleGroup=job=>job.state==='COMPLETED'||job.state==='CANCELLED'?1:0;const timestamp=job=>{const updated=Date.parse(job.updatedAt||'');if(Number.isFinite(updated))return updated;const created=Date.parse(job.createdAt||'');return Number.isFinite(created)?created:0;};return lifecycleGroup(a)-lifecycleGroup(b)||timestamp(b)-timestamp(a)||String(a.repository||'').localeCompare(String(b.repository||''))||String(a.id||'').localeCompare(String(b.id||''));}
 async function loadJSON(url){
@@ -947,3 +947,54 @@ setInterval(()=>{
   if(!jobsRefresh.disabled)void refresh(false,{history:false});
   void drawRuntimeSummary();
 },30000);
+
+// ---------- Workflow chart: the Job's DAG with each Agent's own flowchart inside ----------
+// Drawn by project-chart.js (shared byte for byte with Neo's /projects/ page) from
+// /api/job-chart (graph, effective Agent Markdown, run step logs) and the Job's Tasks.
+const jobChartPanel=document.querySelector('#job-chart');
+const jobChartCache=new Map();
+let jobChartCollapseDone=false;
+function jobChartCoordinator(job){return (job?.tasks||[]).find(task=>typeof task.agentGraph==='string'&&task.agentGraph.trim())||null;}
+async function loadJobChart(job){
+  const key=jobSelectionKey(job);const entry=jobChartCache.get(key)||{};
+  if(entry.loading)return;entry.loading=true;jobChartCache.set(key,entry);
+  try{const query='?id='+encodeURIComponent(job.id)+(job.repository?'&repo='+encodeURIComponent(job.repository):'');entry.data=await loadJSON(RELAY_PREFIX+'/api/job-chart'+query);entry.error=null;}
+  catch(error){entry.error=String(error?.message||error);}
+  finally{entry.loading=false;entry.at=Date.now();entry.updatedAt=job.updatedAt;if(jobSelectionKey(selected())===key)renderJobChart(selected());}
+}
+// Step logs and an Agent Coordinator's progress change without a Job update: refresh while shown.
+setInterval(()=>{const job=selected();if(!document.hidden&&jobChartPanel&&!jobChartPanel.hidden&&job&&jobChartCoordinator(job))void loadJobChart(job);},10000);
+function renderJobChart(job){
+  const chart=globalThis.ProjectChart;
+  if(!jobChartPanel||!chart||!job||!jobChartCoordinator(job)){if(jobChartPanel){jobChartPanel.hidden=true;jobChartPanel.replaceChildren();}return;}
+  const key=jobSelectionKey(job);const entry=jobChartCache.get(key);
+  const stale=!entry||(!entry.loading&&(entry.updatedAt!==job.updatedAt||Date.now()-entry.at>15000));
+  if(stale)void loadJobChart(job);
+  jobChartPanel.hidden=false;
+  const scroller=jobChartPanel.querySelector('.project-chart-scroll');const keep=scroller&&jobChartPanel.dataset.job===key?[scroller.scrollLeft,scroller.scrollTop]:null;
+  jobChartPanel.dataset.job=key;
+  const head=element('div','job-chart-head');head.append(element('h3','section-title',text('Workflow chart')));
+  if(!entry?.data){jobChartPanel.replaceChildren(head,element('p','subtle',text(entry?.error?'Chart unavailable: '+entry.error:'Loading chart…')));return;}
+  const data=entry.data;
+  if(!data.graph){jobChartPanel.hidden=true;jobChartPanel.replaceChildren();return;}
+  const agents={};for(const [name,markdown] of Object.entries(data.agents||{}))if(typeof markdown==='string')agents[name]=markdown;
+  const model=chart.compose(data.graph,agents);
+  // An Agent Coordinator Job has no Task per node: its progress file gives each node's state.
+  const PROGRESS_STATE={done:'COMPLETED',running:'RUNNING',failed:'FAILED',skipped:'CANCELLED',pending:'PENDING'};
+  const nodeTasks=data.progress&&typeof data.progress==='object'?Object.entries(data.progress).map(([id,state])=>({dagNode:id,state:PROGRESS_STATE[state]||'PENDING'})):(job.tasks||[]);
+  const status=chart.jobStatus(model.dag,nodeTasks,data.steps||{});
+  const collapsed=new Set(jobChartCollapseDone?model.dag.nodes.filter(n=>['done','skipped'].includes(status.nodes[n.id])).map(n=>n.id):[]);
+  const toggle=document.createElement('button');toggle.type='button';toggle.className='refresh-button';toggle.textContent=jobChartCollapseDone?'Expand finished stages':'Collapse finished stages';toggle.setAttribute('aria-pressed',String(jobChartCollapseDone));
+  toggle.addEventListener('click',()=>{jobChartCollapseDone=!jobChartCollapseDone;renderJobChart(selected());});
+  head.append(toggle);
+  const counts={};for(const s of Object.values(status.nodes))counts[s]=(counts[s]||0)+1;
+  const current=model.dag.nodes.filter(n=>['running','waiting','blocked','failed'].includes(status.nodes[n.id])).map(n=>{const inner=status.inner[n.id];const step=inner?.path?.[inner.path.length-1];const stepState=step&&inner.states?.[step];return n.id+' ('+status.nodes[n.id]+(step?' at '+step+(stepState==='waiting'&&status.nodes[n.id]!=='waiting'?', waiting on you':stepState==='failed'&&status.nodes[n.id]!=='failed'?', failed':''):'')+')';});
+  const summary=element('p','subtle job-chart-summary',text((data.progress?'Agent coordinator · ':'')+model.dag.nodes.length+' stages · '+Object.entries(counts).map(([k,v])=>v+' '+k).join(', ')+(current.length?' · now: '+current.join(', '):'')));
+  const legend=element('p','project-chart-legend');for(const [cls,label] of [['l-done','done'],['l-running','running'],['l-waiting','waiting on you'],['l-action','action'],['l-model','model'],['l-gate','gate'],['l-choice','choice'],['l-guard','guard']]){const item=element('span',cls,text(label));legend.append(item);}
+  const svg=chart.toDom(chart.render(model,{status,collapsed}),document);
+  svg.addEventListener('click',event=>{const group=event.target.closest('[data-dag-node]');if(!group)return;const task=(job.tasks||[]).filter(t=>t.dagNode===group.getAttribute('data-dag-node')).at(-1)||(data.progress?(job.tasks||[]).filter(t=>t.dagNode).at(-1):null);if(!task)return;selectedTaskId=task.id;eventTaskId=task.id;rememberSelection();clearEvents();renderAll();void loadEventHistory();});
+  const box=element('div','project-chart-scroll');box.append(svg);
+  const problems=[...model.dag.problems.map(p=>p.text),...(data.graphError?[data.graphError]:[]),...Object.entries(model.flows).filter(([,f])=>f.missing).map(([id,f])=>id+': agent '+f.agent+' not found')];
+  jobChartPanel.replaceChildren(head,summary,legend,box,...(problems.length?[element('p','subtle',text(problems.join(' · ')))]:[]));
+  if(keep){box.scrollLeft=keep[0];box.scrollTop=keep[1];}
+}

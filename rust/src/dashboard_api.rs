@@ -495,6 +495,21 @@ impl<S: DashboardApiServices> NativeDashboardApi<S> {
                     project_thread_links(&mut chosen, sessions_directory().as_deref());
                     json_response(200, &chosen)
                 }
+                "/api/job-chart" => {
+                    // The same Job lookup as /api/job, then the read-only chart data:
+                    // graph, effective Agent Markdown and the run's step logs.
+                    if !allowed_method(req,"GET"){return Ok(text_response(405,"Method not allowed"));}
+                    let id=query(&parsed,"id").ok_or("Managed job not found")?;
+                    if !allowed_job_id(&id){return Ok(text_response(400,"Invalid job id"));}
+                    let repo=target(&parsed);
+                    let chosen=match services.exact_job(&id,repo.as_deref())?{
+                        Some(job)=>job,
+                        None=>self.discovered(services,false)?.into_iter().find(|job|field(job,"id")==id
+                            &&repo.as_deref().is_none_or(|repo|field(job,"repository")==repo))
+                            .ok_or("Managed job not found")?,
+                    };
+                    json_response(200,&crate::dashboard_job_chart::job_chart(&chosen))
+                }
                 "/api/events" => {
                     if !allowed_method(req,"GET"){return Ok(text_response(405,"Method not allowed"));}
                     let id = query(&parsed, "job").unwrap_or_default();
@@ -693,7 +708,7 @@ impl<S: DashboardApiServices> NativeDashboardApi<S> {
                     return text_response(503,error);
                 }
                 let status = match path {
-                    "/api/job" => 404,
+                    "/api/job" | "/api/job-chart" => 404,
                     "/api/usage" | "/api/troubleshooter-qa" => 503,
                     "/api/control" | "/api/task-command" | "/api/job-action"
                     | "/api/task-action" | "/api/job-state" | "/api/task-state" => 409,
@@ -721,7 +736,7 @@ impl<S: DashboardApiServices> DashboardBackend for NativeDashboardApi<S> {
             "/api/control"|"/api/task-command"|"/api/job-action"|"/api/task-action"|
             "/api/job-state"|"/api/task-state"|"/api/mobile/job-cancel"|"/api/mobile/job-pause"|"/api/mobile/job-resume");
         if owner_command || matches!((req.method,path),
-            ("GET","/api/events"|"/api/usage"|"/api/decision-audit"|"/api/jobs"|"/api/job"|
+            ("GET","/api/events"|"/api/usage"|"/api/decision-audit"|"/api/jobs"|"/api/job"|"/api/job-chart"|
                 "/api/runtime-summary"|"/api/status"|"/api/mobile/jobs"|"/api/mobile/job-tasks"|"/api/mobile/job-jel"|"/api/mobile/job-activity"|
                 "/api/graphs"|"/api/graph-symbol")
             |("GET"|"POST","/api/execution-report")

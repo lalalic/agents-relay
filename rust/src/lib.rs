@@ -18,6 +18,7 @@ pub mod dag_stage_contract;
 pub mod decision;
 pub mod cli_route;
 pub mod cli_infer;
+pub mod cli_dag;
 pub mod dependency_validity;
 pub mod execution_boundary;
 pub mod final_review_role;
@@ -247,6 +248,7 @@ pub mod projection_outbox;
 // Direct Node src/dashboard-data.ts readonly projections.
 pub mod dashboard;
 pub mod dashboard_api;
+pub mod dashboard_job_chart;
 pub mod dashboard_neo_threads;
 pub mod dashboard_report;
 pub mod dashboard_publication;

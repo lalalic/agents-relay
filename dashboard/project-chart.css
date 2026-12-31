@@ -1,0 +1,54 @@
+/* Project chart: shared look for the DAG with agent charts inside (see project-chart.js). */
+.project-chart { font: 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; max-width: none; }
+.project-chart text { fill: #1f2a37; }
+.project-chart .pc-frame { fill: #f7f9fc; stroke: #b9c6d6; stroke-width: 1.2; }
+.project-chart .pc-agent { font-weight: 600; font-size: 13px; }
+.project-chart .pc-id, .project-chart .pc-note, .project-chart .pc-empty { fill: #6b7a8c; font-size: 11px; }
+.project-chart .pc-missing .pc-frame { stroke: #d97706; stroke-dasharray: 5 3; }
+
+.project-chart .pc-node rect, .project-chart .pc-node polygon { fill: #fff; stroke: #9aa9bb; stroke-width: 1; }
+.project-chart .pc-node .pc-icon { font-size: 11px; fill: #51606f; }
+.project-chart .pc-t-action rect { fill: #eef6ff; stroke: #5b8fd1; }
+.project-chart .pc-t-script rect { fill: #eefaf3; stroke: #3f9a6b; }
+.project-chart .pc-t-model rect { fill: #f6f1ff; stroke: #8a6bd1; }
+.project-chart .pc-t-skill rect { fill: #fff8ec; stroke: #c08a2d; }
+.project-chart .pc-t-gate polygon { fill: #fff1f0; stroke: #d0574b; }
+.project-chart .pc-t-guard polygon { fill: #f2f4f7; stroke: #7b8794; }
+.project-chart .pc-t-choice polygon { fill: #fff9db; stroke: #c9a200; }
+.project-chart .pc-t-end rect { fill: #eef1f4; stroke: #9aa9bb; }
+.project-chart .pc-t-step rect { stroke-dasharray: 3 2; }
+
+.project-chart .pc-edge path { fill: none; stroke: #9aa9bb; stroke-width: 1.2; }
+.project-chart .pc-head { fill: #9aa9bb; }
+.project-chart .pc-edge-label { fill: #51606f; font-size: 10px; text-anchor: middle; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.project-chart .pc-edge.taken path { stroke: #1f7a4d; stroke-width: 2.4; }
+.project-chart .pc-edge.taken .pc-head { fill: #1f7a4d; }
+
+/* Live state: stage frames and steps. */
+.project-chart .pc-s-done > .pc-frame { fill: #eefaf3; stroke: #3f9a6b; }
+.project-chart .pc-s-running > .pc-frame { stroke: #2563eb; stroke-width: 2.6; }
+.project-chart .pc-s-waiting > .pc-frame { stroke: #d97706; stroke-width: 2.6; fill: #fffbeb; }
+.project-chart .pc-s-blocked > .pc-frame, .project-chart .pc-s-failed > .pc-frame { stroke: #c0392b; stroke-width: 2.4; fill: #fff5f4; }
+.project-chart .pc-s-queued > .pc-frame { stroke-dasharray: 6 3; }
+.project-chart .pc-s-skipped { opacity: .45; }
+.project-chart .pc-node.pc-s-done rect, .project-chart .pc-node.pc-s-done polygon { stroke: #1f7a4d; stroke-width: 2; }
+.project-chart .pc-node.pc-s-running rect, .project-chart .pc-node.pc-s-running polygon { stroke: #2563eb; stroke-width: 2.6; }
+.project-chart .pc-node.pc-s-waiting rect, .project-chart .pc-node.pc-s-waiting polygon { stroke: #d97706; stroke-width: 2.8; fill: #fff3d6; }
+.project-chart .pc-node.pc-s-failed rect, .project-chart .pc-node.pc-s-failed polygon { stroke: #c0392b; stroke-width: 2.4; }
+.project-chart .pc-s-running > .pc-frame, .project-chart .pc-node.pc-s-running rect, .project-chart .pc-node.pc-s-running polygon { animation: pc-pulse 1.6s ease-in-out infinite; }
+@keyframes pc-pulse { 50% { stroke-opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .project-chart * { animation: none !important; } }
+
+.project-chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: #51606f; margin: 6px 0; }
+.project-chart-legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; border: 1.5px solid #9aa9bb; }
+.project-chart-legend .l-action::before { background: #eef6ff; border-color: #5b8fd1; }
+.project-chart-legend .l-script::before { background: #eefaf3; border-color: #3f9a6b; }
+.project-chart-legend .l-model::before { background: #f6f1ff; border-color: #8a6bd1; }
+.project-chart-legend .l-skill::before { background: #fff8ec; border-color: #c08a2d; }
+.project-chart-legend .l-gate::before { background: #fff1f0; border-color: #d0574b; }
+.project-chart-legend .l-guard::before { background: #f2f4f7; border-color: #7b8794; }
+.project-chart-legend .l-choice::before { background: #fff9db; border-color: #c9a200; }
+.project-chart-legend .l-running::before { border: 2.5px solid #2563eb; }
+.project-chart-legend .l-waiting::before { background: #fff3d6; border: 2.5px solid #d97706; }
+.project-chart-legend .l-done::before { background: #eefaf3; border: 2px solid #1f7a4d; }
+.project-chart-scroll { overflow: auto; max-width: 100%; border: 1px solid #e3e8ef; border-radius: 10px; background: #fff; padding: 6px; }

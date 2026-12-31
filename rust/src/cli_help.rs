@@ -1,6 +1,6 @@
 // Direct port of Node src/cli-help.ts: evaluated current local-Git-only help text, preserving JS escape semantics.
 #[allow(non_upper_case_globals)] // Public Node export name intentionally preserved.
-pub const usage: &str = r##########"agents-relay <job|task|review|artifact|plan|prompt|route|infer|blocker|escalation|context|init|record|agent-register|agent-discover|status|reconcile|serve|migrate-local-repositories> [options]"##########;
+pub const usage: &str = r##########"agents-relay <job|task|review|artifact|plan|prompt|route|infer|dag|blocker|escalation|context|init|record|agent-register|agent-discover|status|reconcile|serve|migrate-local-repositories> [options]"##########;
 pub const CLI_USAGE: &str = usage;
 pub const CLI_HELP_ENTRIES: &[(&str, &str)] = &[
     (
@@ -24,6 +24,7 @@ Commands:
   prompt                   Print raw Planner/Worker prompt from the production Builder
   route                    Select a configured worker/model with the shared Execution Router
   infer                    Run synchronous routed text/image inference without a Job
+  dag                      Walk a project DAG by hand: progress, resume and Shortcuts for the Agent Coordinator
   blocker add|resolve|show  Manage cross-Job blocker dependencies
   escalation               Run the canonical escalation graph with a configured external executor
   context resolve          Resolve shared project instructions, skills, agents, and runtimes
@@ -38,6 +39,22 @@ Commands:
 
 Run 'agents-relay <command> --help' for command options and examples.
 The installed command and local Rust build use the same native implementation."##########,
+    ),
+    (
+        "dag",
+        r#"Detached DAG progress for the dag-coordinator Agent. No Job, Task or SQLite writes.
+
+  agents-relay dag status --graph GRAPH.mmd --progress PROGRESS.json
+  agents-relay dag mark --graph GRAPH.mmd --progress PROGRESS.json --node ID --state running|done|failed|skipped|pending [--note TEXT]
+  agents-relay dag shortcut --project /abs/project --agent NAME --input-file INPUT.json [--node /abs/node]
+
+status lists every node in graph order with its state and needs, and next names the node to work on:
+a node still marked running (resume after a crash) before any newly ready one.
+mark validates the move: running needs every predecessor done or skipped; done and failed need running;
+skipped, failed and pending need --note with the reason. The file is replaced atomically.
+shortcut runs the agent's own .shortcut/NAME.agent.mjs through the same trusted runner as Script Tasks
+(AGENTS_RELAY_SCRIPT_NODE or --node), or says that the agent has none.
+The code Coordinator (job create --coordinator-graph-file) remains the default engine."#,
     ),
     (
         "infer",

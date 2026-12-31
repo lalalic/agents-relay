@@ -2,7 +2,8 @@
 pub fn validate_cli_options(args: &[String]) -> Result<(), String> {
     // Inference has a strict value-aware parser in cli_infer; prompts may
     // legitimately begin with -- or contain option-like text.
-    if args.first().is_some_and(|command| command == "infer") {
+    // `dag` (cli_dag) validates its own flags per action.
+    if args.first().is_some_and(|command| command == "infer" || command == "dag") {
         return Ok(());
     }
     const ALLOWED: &[&str] = &[

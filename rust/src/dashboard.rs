@@ -153,7 +153,9 @@ pub fn static_response(method: &str, target: &str) -> Option<DashboardResponse> 
             let html=include_str!("../../dashboard/index.html")
                 .replace(r#"href="./dashboard.css""#, &format!(r#"href="./dashboard.css?v={version}""#))
                 .replace(r#"src="./vendor/markdown-it.min.js""#, &format!(r#"src="./vendor/markdown-it.min.js?v={version}""#))
-                .replace(r#"src="./dashboard.js""#, &format!(r#"src="./dashboard.js?v={version}""#));
+                .replace(r#"src="./dashboard.js""#, &format!(r#"src="./dashboard.js?v={version}""#))
+                .replace(r#"href="./project-chart.css""#, &format!(r#"href="./project-chart.css?v={version}""#))
+                .replace(r#"src="./project-chart.js""#, &format!(r#"src="./project-chart.js?v={version}""#));
             Some(DashboardResponse::new(200,"text/html; charset=utf-8","no-store",
                 html.into_bytes()))
         },
@@ -167,6 +169,16 @@ pub fn static_response(method: &str, target: &str) -> Option<DashboardResponse> 
             "text/javascript; charset=utf-8",
             "no-cache",
             include_bytes!("../../dashboard/dashboard.js"),
+        )),
+        "/project-chart.js" => Some(fixed(
+            "text/javascript; charset=utf-8",
+            "no-cache",
+            include_bytes!("../../dashboard/project-chart.js"),
+        )),
+        "/project-chart.css" => Some(fixed(
+            "text/css; charset=utf-8",
+            "no-cache",
+            include_bytes!("../../dashboard/project-chart.css"),
         )),
         "/vendor/markdown-it.min.js" => Some(fixed(
             "text/javascript; charset=utf-8",
@@ -229,6 +241,7 @@ pub fn is_backend_route(method: &str, target: &str) -> bool {
                 | "/api/job-state"
                 | "/api/task-state"
                 | "/api/job"
+                | "/api/job-chart"
                 | "/api/events"
                 | "/api/execution-router-rules"
                 | "/api/router-test"
