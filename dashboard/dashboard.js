@@ -988,7 +988,7 @@ function renderJobChart(job){
   const problems=[...model.dag.problems.map(p=>p.text),...(data.graphError?[data.graphError]:[]),...Object.entries(model.flows).filter(([,f])=>f.missing).map(([id,f])=>id+': agent '+f.agent+' not found')];
   jobChartPanel.replaceChildren(head,summary,legend,box,...(problems.length?[element('p','subtle',text(problems.join(' · ')))]:[]));
   // Keep the viewer's zoom across the 10-second refresh; fit once when the chart first arrives.
-  if(jobChartPanel.dataset.fit==='1'){delete jobChartPanel.dataset.fit;fitGraphViewer();}else setGraphZoom(graphZoom,false);
+  if(jobChartPanel.dataset.fit==='1'){delete jobChartPanel.dataset.fit;fitGraphViewer();if(graphZoom>1.25)setGraphZoom(1.25,false);graphViewport.scrollTop=0;}else setGraphZoom(graphZoom,false);
 }
 function openJobChart(job){
   if(!jobChartPanel||!jobChartCoordinator(job))return;

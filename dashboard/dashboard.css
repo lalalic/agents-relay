@@ -286,4 +286,4 @@
 .job-chart-summary { margin:.2rem 0; }
 /* The Workflow chart opens in the graph viewer popup beside the JEL icon. */
 .graph-dialog-viewport .job-chart { box-sizing:border-box; width:max-content; min-width:100%; margin:0; padding:.5rem .8rem; }
-.graph-dialog-viewport .job-chart .project-chart-scroll { max-height:none; overflow:visible; }
+.graph-dialog-viewport .job-chart .project-chart-scroll { max-height:none; overflow:visible; display:flex; justify-content:center; }
