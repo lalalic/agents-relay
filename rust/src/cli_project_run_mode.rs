@@ -150,6 +150,22 @@ mod tests {
         assert_eq!(request["options"]["coordinator"]["reviewTarget"],run.to_string_lossy().as_ref());
         assert_eq!(request["options"]["coordinator"]["initialHeadSha"],initial_sha);
         assert_eq!(request["options"]["projectRoot"],project.to_string_lossy().as_ref());
+        // The Agent Coordinator is a Run option: Relay writes the one-node graph itself.
+        let mut agent_args=request_args.clone();
+        agent_args.extend(["--coordinator-engine".into(),"agent".into()]);
+        let agent=crate::cli::job_create_request(&agent_args,None).unwrap();
+        let graph=agent["options"]["coordinator"]["graph"].as_str().unwrap();
+        assert!(graph.contains("run[agent:dag-coordinator]"), "{graph}");
+        assert!(graph.contains(&format!("{}{}",crate::cli::AGENT_COORDINATOR_WALKS,project.join("graph.mmd").display())));
+        let input=agent["options"]["coordinator"]["input"].as_str().unwrap();
+        assert!(input.starts_with("input") && input.ends_with(&format!("{}{}\n",crate::cli::AGENT_COORDINATOR_MAIN,project.join("graph.mmd").display())), "{input}");
+        let code=crate::cli::job_create_request(&request_args,None).unwrap();
+        assert!(code["options"]["coordinator"]["graph"].as_str().unwrap().contains("a[agent:a]"));
+        let mut bad=request_args.clone();
+        bad.extend(["--coordinator-engine".into(),"robot".into()]);
+        assert!(crate::cli::job_create_request(&bad,None).unwrap_err().contains("code or agent"));
+        let plain=["--repo","neox","--objective","x","--preflight=true","--coordinator-engine","agent"].map(str::to_owned).to_vec();
+        assert!(crate::cli::job_create_request(&plain,None).unwrap_err().contains("Project Run"));
         request_args.push("--no-review".into());
         let no_review=crate::cli::job_create_request(&request_args,None).unwrap();
         assert_eq!(no_review["options"]["reviewEnabled"],false);

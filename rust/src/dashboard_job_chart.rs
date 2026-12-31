@@ -92,6 +92,19 @@ fn coordinator_progress(run: &Path, project: &str) -> Option<(String, Map<String
     Some((source, states))
 }
 
+/// The project DAG that a not-yet-started Agent Coordinator will walk, named by
+/// the comment line Relay writes into its one-node graph (inside the project only).
+fn walked_graph(agent_graph: &str, project: &str) -> Option<String> {
+    let path = agent_graph.lines()
+        .find_map(|line| line.trim().strip_prefix(crate::cli::AGENT_COORDINATOR_WALKS))?;
+    let graph = std::fs::canonicalize(path.trim()).ok()?;
+    let root = std::fs::canonicalize(project).ok()?;
+    if !graph.starts_with(&root) || std::fs::metadata(&graph).ok()?.len() > 1024 * 1024 {
+        return None;
+    }
+    std::fs::read_to_string(&graph).ok()
+}
+
 /// `{jobId, graph, graphError, agents: {name: markdown|null}, runDir, steps: {agent: [records]}}`.
 /// `graph` is null for a Job without an Agent Graph.
 pub fn job_chart(job: &Value) -> Value {
@@ -104,9 +117,14 @@ pub fn job_chart(job: &Value) -> Value {
     let run = run_dir(coordinator);
     // An Agent Coordinator walks the project graph itself; draw that graph.
     let coordinated = run.as_deref().and_then(|run| coordinator_progress(run, project));
-    let graph = match &coordinated {
-        Some((source, _)) => source.as_str(),
-        None => text(coordinator.get("agentGraph")).unwrap_or_default(),
+    let walked = match &coordinated {
+        Some(_) => None,
+        None => walked_graph(text(coordinator.get("agentGraph")).unwrap_or_default(), project),
+    };
+    let graph = match (&coordinated, &walked) {
+        (Some((source, _)), _) => source.as_str(),
+        (None, Some(source)) => source.as_str(),
+        (None, None) => text(coordinator.get("agentGraph")).unwrap_or_default(),
     };
     let parsed = parse_agent_graph(graph);
     let workspace = text(context.and_then(|c| c.get("workspaceRoot")));
@@ -198,6 +216,12 @@ mod tests {
         assert!(chart["graph"].as_str().unwrap().contains("b[agent:helper]"));
         assert_eq!(chart["progress"], json!({"a": "done", "b": "running"}));
         assert!(chart["agents"].as_object().unwrap().contains_key("helper"));
+        // Before any progress, the one-node graph Relay writes names the DAG it walks.
+        std::fs::remove_file(run.join("coordinator-progress.json")).unwrap();
+        agentic["tasks"][0]["agentGraph"] = json!(crate::cli::agent_coordinator_graph(&project.join("graph.mmd")));
+        let fresh = job_chart(&agentic);
+        assert!(fresh["graph"].as_str().unwrap().contains("b[agent:helper]"), "{fresh}");
+        assert_eq!(fresh["progress"], Value::Null);
         // A graph outside the project is ignored.
         std::fs::write(run.join("coordinator-progress.json"), json!({"graph": "/etc/hosts", "nodes": {}}).to_string()).unwrap();
         assert_eq!(job_chart(&agentic)["progress"], Value::Null);

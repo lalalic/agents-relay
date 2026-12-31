@@ -54,6 +54,7 @@ mark validates the move: running needs every predecessor done or skipped; done a
 skipped, failed and pending need --note with the reason. The file is replaced atomically.
 shortcut runs the agent's own .shortcut/NAME.agent.mjs through the same trusted runner as Script Tasks
 (AGENTS_RELAY_SCRIPT_NODE or --node), or says that the agent has none.
+Relay starts this Agent for job create --coordinator-engine agent (neo project run --coordinator agent).
 The code Coordinator (job create --coordinator-graph-file) remains the default engine."#,
     ),
     (
@@ -212,8 +213,9 @@ jobs, only neo project run may pass --project-run-manifest PROJECT/project.run.j
 --coordinator-graph-file GRAPH --coordinator-input-file INPUT --coordinator-review-target RUN_GIT_ROOT
     --coordinator-initial-head-sha RUN_INITIAL_SHA
 --coordinator-output-path ABS --coordinator-project-root ABS
---coordinator-workspace-root ABS to atomically
-persist the Job plus one Coordinator Task. Use job run to activate it. Direct unmanaged Coordinator creation is rejected.
+--coordinator-workspace-root ABS [--coordinator-engine code|agent] to atomically
+persist the Job plus one Coordinator Task. --coordinator-engine agent runs the built-in
+dag-coordinator Agent over GRAPH instead of the code Coordinator; Projects never declare it. Use job run to activate it. Direct unmanaged Coordinator creation is rejected.
 Without a Coordinator, create-only DRAFT Jobs can start the Planner with
 --initial-plan. Final Review and Git Merge are independent of how work starts.
 The --no-review and --no-auto-merge policies are separate; creation is

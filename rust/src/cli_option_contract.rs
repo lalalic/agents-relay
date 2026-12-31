@@ -44,6 +44,7 @@ pub fn validate_cli_options(args: &[String]) -> Result<(), String> {
         "--project-run-manifest",
         "--coordinator-graph",
         "--coordinator-graph-file",
+        "--coordinator-engine",
         "--coordinator-input",
         "--coordinator-input-file",
         "--coordinator-output-path",

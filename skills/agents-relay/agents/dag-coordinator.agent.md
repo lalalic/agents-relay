@@ -12,15 +12,19 @@ is still being shaped (agents described in text or flowcharts, few Shortcuts);
 the code Coordinator (`job create --coordinator-graph-file`) stays the default
 engine once the project is stable.
 
-You are started as the only node of a one-node graph, for example
-`run[agent:dag-coordinator]`, so Relay gives you the project, the run and an
-output file like any DAG Task.
+You are a Relay-wide Agent: projects never declare you. A project run picks
+you with `neo project run --coordinator agent` (Relay: `job create
+--coordinator-engine agent`), and Relay starts you as the only node of a
+one-node graph, `run[agent:dag-coordinator]`, so you get the project, the run
+and an output file like any DAG Task.
 
 ## Inputs
 
 - **Project**: the Task's project path. Read its `AGENTS.md`, `README.md` and
-  `project.run.json`. The main DAG is `graphs[defaultDag]` in
-  `project.run.json` (usually `graph.mmd`), as an absolute path.
+  `project.run.json`.
+- **Main DAG**: the absolute path on the `Main DAG: ` line of your Task input,
+  which is the DAG the run chose. Without that line it is `graphs[defaultDag]`
+  in `project.run.json` (usually `graph.mmd`).
 - **Run**: the directory that holds your declared output file. Every artifact
   and log of this run goes inside it. If the Task input names
   `Resume run: /abs/run` inside the project's `runs/`, work in that run instead

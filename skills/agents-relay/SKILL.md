@@ -146,9 +146,10 @@ Final Review.
 
 For Project runs, creation atomically persists a DRAFT Job and numeric Coordinator Task ID; reuse returned `taskId` for activation and caller Run bindings. DAG identity is `parentTaskId`/`nodeId`/`graphHash`. Normal activation queues; `--foreground` runs immediately and prints events, retaining durable state on interruption. `neo project run` binds and resumes the same Job. Reject legacy shortcut flags/modes. Final Review (`--review`/`--no-review`) and local merge (`--auto-merge`/`--no-auto-merge`) remain independent Job policies.
 
-**Agent Coordinator.** A Project may declare a one-node Graph
-`run[agent:dag-coordinator]`. That built-in Agent walks the Project's main
-Graph itself, one node at a time, doing each Agent's work from its Shortcut,
+**Agent Coordinator.** A Run picks it with `neo project run --coordinator
+agent` (`job create --coordinator-engine agent`); Projects never declare it.
+Relay stores the one-node Graph `run[agent:dag-coordinator]` and names the
+chosen DAG in the Task input. That built-in Agent walks that DAG itself, one node at a time, doing each Agent's work from its Shortcut,
 else its `## Flow` chart, else its text, and records progress only through
 `agents-relay dag status|mark` in `<run>/coordinator-progress.json`; a rerun
 with the same Run resumes the node left running. `agents-relay dag shortcut`

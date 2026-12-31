@@ -113,6 +113,9 @@ pub fn job_create_request(args:&[String],stdin:Option<&str>)
         has_arg(args,key)) ||
         has_arg(args,"--coordinator-review-target") ||
         has_arg(args,"--coordinator-initial-head-sha");
+    if has_arg(args,"--coordinator-engine") && !coordinator_enabled {
+        return Err("--coordinator-engine needs a Project Run Coordinator".into());
+    }
     if has_arg(args,"--coordinator-graph") || has_arg(args,"--coordinator-input") {
         return Err("Coordinator requires a Project Run .mmd graph and file-backed input".into());
     }
@@ -135,6 +138,19 @@ pub fn job_create_request(args:&[String],stdin:Option<&str>)
             "--coordinator-graph-file",stdin)?;
         let input=text(args,"--coordinator-input",
             "--coordinator-input-file",stdin)?;
+        // The Agent Coordinator is Relay's own: a Project declares only its
+        // main DAG and the Run picks the engine. Relay runs the built-in
+        // dag-coordinator Agent as a one-node graph that walks that DAG.
+        let (graph,input)=match arg(args,"--coordinator-engine","code"){
+            "code"=>(graph,input),
+            "agent"=>{
+                let main=std::fs::canonicalize(arg(args,"--coordinator-graph-file",""))
+                    .map_err(|e|format!("Project DAG graph is unavailable: {e}"))?;
+                (agent_coordinator_graph(&main),
+                 format!("{}\n\n{AGENT_COORDINATOR_MAIN}{}\n",input.trim_end(),main.display()))
+            }
+            _=>return Err("--coordinator-engine must be code or agent".into())
+        };
         Some(json!({
             "graph":graph,"input":input,
             "outputPath":arg(args,"--coordinator-output-path",""),
@@ -806,4 +822,14 @@ mod project_mode_cli_tests {
             &args, "2026-11-22T00:00:00Z", None).unwrap_err();
         assert!(err.contains("Neo Project"));
     }
+}
+
+/// Task-input line that names the main DAG for the built-in dag-coordinator Agent.
+pub const AGENT_COORDINATOR_MAIN: &str = "Main DAG: ";
+/// Comment line in the one-node Agent Coordinator graph naming the DAG it walks.
+pub const AGENT_COORDINATOR_WALKS: &str = "%% Agent Coordinator walks ";
+
+/// The one-node graph that runs Relay's built-in dag-coordinator Agent over `main`.
+pub fn agent_coordinator_graph(main: &std::path::Path) -> String {
+    format!("flowchart TD\n  {AGENT_COORDINATOR_WALKS}{}\n  run[agent:dag-coordinator]\n", main.display())
 }
