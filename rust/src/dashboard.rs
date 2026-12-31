@@ -159,6 +159,14 @@ pub fn static_response(method: &str, target: &str) -> Option<DashboardResponse> 
             Some(DashboardResponse::new(200,"text/html; charset=utf-8","no-store",
                 html.into_bytes()))
         },
+        // What a remote gateway may forward (see gateway_routes.rs). Loopback only:
+        // no gateway lists this file among the console assets it serves.
+        "/gateway-routes.json" if target=="/gateway-routes.json" => Some(DashboardResponse::new(
+            200,
+            "application/json; charset=utf-8",
+            "no-store",
+            crate::gateway_routes::gateway_routes().to_string().into_bytes(),
+        )),
         "/dashboard-config.js" if target=="/dashboard-config.js" => Some(DashboardResponse::new(
             200,
             "text/javascript; charset=utf-8",

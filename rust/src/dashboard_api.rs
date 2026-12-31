@@ -244,6 +244,23 @@ impl<S: DashboardApiServices> NativeDashboardApi<S> {
     pub(crate) fn mobile(&self,services:&mut S,req:&DashboardRequest<'_>,parsed:&Url)
         ->DashboardResponse{
         let path=parsed.path();
+        if path=="/api/mobile/job-history"{
+            // A device's redacted Job history (the gateway's Bearer /relay/api/events).
+            if !allowed_method(req,"GET"){return text_response(405,"Method not allowed");}
+            let pairs:Vec<(String,String)>=parsed.query_pairs().map(|(k,v)|(k.into_owned(),v.into_owned())).collect();
+            let Some((job,repo))=crate::gateway_routes::history_query(&pairs) else{return text_response(400,"Invalid Job history query");};
+            let found=match services.exact_job(&job,Some(&repo)){Ok(found)=>found,Err(_)=>return text_response(502,"Job unavailable")};
+            let Some(found)=found.filter(|row|field(row,"id")==job&&field(row,"repository")==repo) else{
+                return text_response(409,"Job unavailable");
+            };
+            let _=found;
+            let rows=match services.events(&job,None,60){Ok(rows)=>rows,Err(_)=>return text_response(502,"History unavailable")};
+            let rows=json!(rows);
+            return match crate::gateway_routes::project_history(rows.as_array().map(Vec::as_slice).unwrap_or(&[]),&job){
+                Some(projected)=>json_response(200,&json!(projected)),
+                None=>text_response(502,"History unavailable"),
+            };
+        }
         let id=query(parsed,"id").unwrap_or_default();
         let repo=query(parsed,"repo").unwrap_or_default();
         let identity=valid_mobile_identity(&json!(id),&json!(repo));
@@ -737,7 +754,7 @@ impl<S: DashboardApiServices> DashboardBackend for NativeDashboardApi<S> {
             "/api/job-state"|"/api/task-state"|"/api/mobile/job-cancel"|"/api/mobile/job-pause"|"/api/mobile/job-resume");
         if owner_command || matches!((req.method,path),
             ("GET","/api/events"|"/api/usage"|"/api/decision-audit"|"/api/jobs"|"/api/job"|"/api/job-chart"|
-                "/api/runtime-summary"|"/api/status"|"/api/mobile/jobs"|"/api/mobile/job-tasks"|"/api/mobile/job-jel"|"/api/mobile/job-activity"|
+                "/api/runtime-summary"|"/api/status"|"/api/mobile/jobs"|"/api/mobile/job-tasks"|"/api/mobile/job-jel"|"/api/mobile/job-activity"|"/api/mobile/job-history"|
                 "/api/graphs"|"/api/graph-symbol")
             |("GET"|"POST","/api/execution-report")
             |("POST","/api/router-test")){

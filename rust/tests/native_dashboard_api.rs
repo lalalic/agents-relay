@@ -420,6 +420,13 @@ fn mobile_http_redacts_jobs_and_scopes_task_activity_and_cancel(){
     let activity=data(call(&backend,"GET",
         "/api/mobile/job-activity?id=101&repo=toy%2Frepo",None));
     assert_eq!(activity["events"],json!([]));
+    // The gateway's Bearer Job history: exact query, owner-checked, redacted.
+    let history=call(&backend,"GET","/api/mobile/job-history?job=101&repo=toy%2Frepo&limit=60",None);
+    assert_eq!(history.status,200);
+    assert_eq!(data(history),json!([]));
+    assert_eq!(call(&backend,"GET","/api/mobile/job-history?job=101&repo=other%2Frepo&limit=60",None).status,409);
+    assert_eq!(call(&backend,"GET","/api/mobile/job-history?job=101&repo=toy%2Frepo&limit=61",None).status,400);
+    assert_eq!(call(&backend,"POST","/api/mobile/job-history?job=101&repo=toy%2Frepo&limit=60",None).status,405);
     let before=calls.lock().unwrap().iter().filter(|row|
         row["method"]=="job_action").count();
     assert_eq!(call(&backend,"POST","/api/mobile/job-cancel",
