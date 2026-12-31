@@ -284,6 +284,6 @@
 .job-chart .project-chart-scroll { max-height:70vh; }
 .job-chart .project-chart .pc-group { cursor:pointer; }
 .job-chart-summary { margin:.2rem 0; }
-/* The Workflow chart opens in the graph viewer popup beside the JEL icon. */
-.graph-dialog-viewport .job-chart { box-sizing:border-box; width:max-content; min-width:100%; margin:0; padding:.5rem .8rem; }
-.graph-dialog-viewport .job-chart .project-chart-scroll { max-height:none; overflow:visible; display:flex; justify-content:center; }
+/* The Workflow chart opens in the graph viewer popup beside the JEL icon, fitted whole and centred. */
+.graph-dialog-viewport .job-chart { box-sizing:border-box; display:flex; flex-direction:column; width:max-content; min-width:100%; min-height:100%; margin:0; padding:.5rem .8rem; }
+.graph-dialog-viewport .job-chart .project-chart-scroll { flex:1; max-height:none; overflow:visible; display:flex; align-items:center; justify-content:center; }

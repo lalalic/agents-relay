@@ -830,7 +830,7 @@ graphDialog.addEventListener('cancel',event=>{event.preventDefault();dismissGrap
 document.querySelector('#graph-dialog-close').addEventListener('click',dismissGraphViewer);
 document.querySelector('#graph-zoom-in').addEventListener('click',()=>setGraphZoom(graphZoom*1.25));
 document.querySelector('#graph-zoom-out').addEventListener('click',()=>setGraphZoom(graphZoom/1.25));
-document.querySelector('#graph-zoom-reset').addEventListener('click',fitGraphViewer);
+document.querySelector('#graph-zoom-reset').addEventListener('click',()=>{if(graphViewerContent===jobChartPanel)fitJobChart();else fitGraphViewer();});
 graphViewport.addEventListener('wheel',event=>{if(!event.ctrlKey&&!event.metaKey)return;event.preventDefault();setGraphZoom(graphZoom*(event.deltaY<0?1.15:1/1.15));},{passive:false});
 let graphDrag=null;
 graphViewport.addEventListener('pointerdown',event=>{
@@ -988,7 +988,18 @@ function renderJobChart(job){
   const problems=[...model.dag.problems.map(p=>p.text),...(data.graphError?[data.graphError]:[]),...Object.entries(model.flows).filter(([,f])=>f.missing).map(([id,f])=>id+': agent '+f.agent+' not found')];
   jobChartPanel.replaceChildren(head,summary,legend,box,...(problems.length?[element('p','subtle',text(problems.join(' · ')))]:[]));
   // Keep the viewer's zoom across the 10-second refresh; fit once when the chart first arrives.
-  if(jobChartPanel.dataset.fit==='1'){delete jobChartPanel.dataset.fit;fitGraphViewer();if(graphZoom>1.25)setGraphZoom(1.25,false);graphViewport.scrollTop=0;}else setGraphZoom(graphZoom,false);
+  if(jobChartPanel.dataset.fit==='1'){delete jobChartPanel.dataset.fit;fitJobChart();}else setGraphZoom(graphZoom,false);
+}
+// Fit the whole chart in the popup: the header, summary and legend take their own room first.
+function fitJobChart(){
+  const svg=graphViewerSvg();if(!svg)return;
+  const {width,height}=graphIntrinsicSize(svg);
+  const box=svg.parentElement;let above=0;
+  for(const child of jobChartPanel.children)if(child!==box)above+=child.getBoundingClientRect().height;
+  const style=getComputedStyle(jobChartPanel);const pad=parseFloat(style.paddingTop)+parseFloat(style.paddingBottom)+parseFloat(style.paddingLeft)+parseFloat(style.paddingRight);
+  const w=Math.max(1,graphViewport.clientWidth-pad-24),h=Math.max(1,graphViewport.clientHeight-above-pad-24);
+  setGraphZoom(Math.min(w/width,h/height),false);
+  graphViewport.scrollLeft=0;graphViewport.scrollTop=0;
 }
 function openJobChart(job){
   if(!jobChartPanel||!jobChartCoordinator(job))return;
