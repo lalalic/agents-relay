@@ -994,10 +994,10 @@ function renderJobChart(job){
 function fitJobChart(){
   const svg=graphViewerSvg();if(!svg)return;
   const {width,height}=graphIntrinsicSize(svg);
-  const box=svg.parentElement;let above=0;
-  for(const child of jobChartPanel.children)if(child!==box)above+=child.getBoundingClientRect().height;
-  const style=getComputedStyle(jobChartPanel);const pad=parseFloat(style.paddingTop)+parseFloat(style.paddingBottom)+parseFloat(style.paddingLeft)+parseFloat(style.paddingRight);
-  const w=Math.max(1,graphViewport.clientWidth-pad-24),h=Math.max(1,graphViewport.clientHeight-above-pad-24);
+  // Everything in the panel but the chart box (header, summary, legend, notes, margins, padding).
+  const box=svg.parentElement.getBoundingClientRect(),panel=jobChartPanel.getBoundingClientRect();
+  const aboveBelow=panel.height-box.height,aside=panel.width-box.width;
+  const w=Math.max(1,graphViewport.clientWidth-aside-24),h=Math.max(1,graphViewport.clientHeight-aboveBelow-24);
   setGraphZoom(Math.min(w/width,h/height),false);
   graphViewport.scrollLeft=0;graphViewport.scrollTop=0;
 }
