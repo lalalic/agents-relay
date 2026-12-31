@@ -60,6 +60,20 @@ fn step_log(run: &Path, agent: &str) -> Vec<Value> {
     records
 }
 
+/// The resolver returns the body without frontmatter; put back the two fields
+/// the chart shows (`title`, the stage's display name, and `description`).
+fn with_display_fields(name: &str, agent: &Value, body: &str) -> String {
+    let metadata = agent.get("metadata");
+    let mut head = format!("---\nname: {name}\n");
+    for key in ["title", "description"] {
+        if let Some(value) = text(metadata.and_then(|m| m.get(key))) {
+            let line: String = value.chars().filter(|c| !c.is_control()).take(300).collect();
+            head.push_str(&format!("{key}: {line}\n"));
+        }
+    }
+    format!("{head}---\n{body}")
+}
+
 /// `<run>/coordinator-progress.json`, written by `agents-relay dag mark` for
 /// an Agent Coordinator: the project graph it walks (which must be inside the
 /// project) and each node's state.
@@ -115,7 +129,7 @@ pub fn job_chart(job: &Value) -> Value {
         let content = match (&builtins, Path::new(project).is_absolute()) {
             (Some(root), true) => resolve_agent_markdown(name, root, project, Some(&layers))
                 .ok()
-                .and_then(|agent| agent.get("content").and_then(Value::as_str).map(str::to_owned)),
+                .and_then(|agent| agent.get("content").and_then(Value::as_str).map(|body| with_display_fields(name, &agent, body))),
             _ => None,
         };
         agents.insert(name.clone(), content.map(Value::String).unwrap_or(Value::Null));
@@ -151,7 +165,7 @@ mod tests {
         let run = project.join("runs").join("2026-12-31");
         std::fs::create_dir_all(project.join("agents")).unwrap();
         std::fs::create_dir_all(run.join("steps")).unwrap();
-        std::fs::write(project.join("agents").join("scout.agent.md"), "---\nname: scout\ndescription: finds\n---\n# Scout\n\n## Flow\n\n```mermaid\nflowchart TD\n  start([start]) --> pick[model: pick]\n```\n").unwrap();
+        std::fs::write(project.join("agents").join("scout.agent.md"), "---\nname: scout\ntitle: 选品\ndescription: finds\n---\n# Scout\n\n## Flow\n\n```mermaid\nflowchart TD\n  start([start]) --> pick[model: pick]\n```\n").unwrap();
         std::fs::write(run.join("steps").join("scout.jsonl"), "{\"node\":\"start\",\"state\":\"done\",\"secret\":1}\nnot json\n{\"state\":\"done\"}\n{\"node\":\"pick\",\"state\":\"running\"}\n").unwrap();
         let job = json!({
             "id": "9",
@@ -165,6 +179,7 @@ mod tests {
         let chart = job_chart(&job);
         assert_eq!(chart["graphError"], Value::Null);
         assert!(chart["agents"]["scout"].as_str().unwrap().contains("## Flow"));
+        assert!(chart["agents"]["scout"].as_str().unwrap().starts_with("---\nname: scout\ntitle: 选品\ndescription: finds\n---\n"));
         assert_eq!(chart["agents"]["missing-agent"], Value::Null);
         let steps = chart["steps"]["scout"].as_array().unwrap();
         assert_eq!(steps.len(), 2);

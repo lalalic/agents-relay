@@ -343,8 +343,10 @@
       if (n.type !== 'agent') continue;
       const md = agents && agents[n.detail];
       const text = md === undefined ? null : extractFlow(md);
-      const about = /^description:\s*(.+)$/m.exec(String(md || '').split(/^---\s*$/m)[1] || '');
-      flows[n.id] = { agent: n.detail, missing: md === undefined, flow: text ? parseFlow(text, 'agent') : null, text, description: about ? about[1].trim() : '' };
+      const head = String(md || '').split(/^---\s*$/m)[1] || '';
+      const field = k => { const m = new RegExp('^' + k + ':\\s*(.+)$', 'm').exec(head); return m ? m[1].trim().replace(/^(['"])(.*)\1$/, '$2') : ''; };
+      // title: the stage's display name (for example a Chinese name); the agent name stays its id.
+      flows[n.id] = { agent: n.detail, missing: md === undefined, flow: text ? parseFlow(text, 'agent') : null, text, description: field('description'), title: field('title') };
     }
     return { dag, flows };
   }
@@ -368,12 +370,14 @@
       if (f && f.flow && !collapsed.has(n.id)) inner[n.id] = { flow: f.flow, lay: layout(f.flow, leafSize, { gapMain: 22, gapCross: 14 }) };
     }
     const tag = n => status.nodes[n.id] ? `${n.id} · ${status.nodes[n.id]}` : n.id;
+    const name = n => (model.flows[n.id] && model.flows[n.id].title) || n.detail;
+    const sub = n => (model.flows[n.id] && model.flows[n.id].missing) ? 'agent file missing' : tag(n);
     const nodeSize = n => {
-      const head = Math.max(170, Math.ceil(measure(n.detail) * 1.15) + measure(tag(n)) * 0.85 + 44);
       const i = inner[n.id];
-      const f = model.flows[n.id] || {};
-      const note = f.missing ? 'agent file missing' : (f.description || 'steps in text, no flowchart');
-      return i ? { w: Math.max(head, i.lay.w + PAD * 2), h: i.lay.h + HEAD + PAD } : { w: Math.max(head, Math.min(280, measure(note) + 26)), h: 44 };
+      // The stage name sits in the middle: centered over the frame, with the id and state at the right;
+      // a folded or plain stage shows the name and, under it, the id and state (or that the agent is missing).
+      if (i) return { w: Math.max(170, Math.ceil(measure(name(n)) * 1.15) + 2 * measure(tag(n)) * 0.85 + 48, i.lay.w + PAD * 2), h: i.lay.h + HEAD + PAD };
+      return { w: Math.max(150, Math.ceil(measure(name(n)) * 1.15) + 28, measure(sub(n)) * 0.85 + 28), h: 46 };
     };
     const lay = layout(model.dag, nodeSize, { gapMain: 40, gapCross: 26 });
     const M = 8, parts = [];
@@ -384,18 +388,21 @@
       const f = model.flows[n.id];
       const cls = `pc-group${s ? ` pc-s-${s}` : ''}${f && f.missing ? ' pc-missing' : ''}`;
       const g = h('g', { class: cls, 'data-dag-node': n.id, 'data-agent': n.detail },
-        h('title', {}, `${n.id} → agent:${n.detail}${s ? ` · ${s}` : ''}${f && f.missing ? ' · agent file missing' : ''}`),
-        h('rect', { class: 'pc-frame', x, y, width: box.w, height: box.h, rx: 10 }),
-        h('text', { class: 'pc-agent', x: x + 12, y: y + 19 }, cut(n.detail, box.w - measure(tag(n)) * 0.85 - 30)),
-        h('text', { class: 'pc-id', x: x + box.w - 10, y: y + 19, 'text-anchor': 'end' }, tag(n)));
+        h('title', {}, `${name(n) !== n.detail ? name(n) + ' · ' : ''}${n.id} → agent:${n.detail}${s ? ` · ${s}` : ''}${f && f.missing ? ' · agent file missing' : f && !f.flow ? ` — ${f.description || 'steps in text, no flowchart'}` : f && f.description ? ` — ${f.description}` : ''}`),
+        h('rect', { class: 'pc-frame', x, y, width: box.w, height: box.h, rx: 10 }));
       const i = inner[n.id];
       if (i) {
+        g.children.push(
+          h('text', { class: 'pc-agent', x: x + box.w / 2, y: y + 19, 'text-anchor': 'middle' }, cut(name(n), box.w - 2 * measure(tag(n)) * 0.85 - 40)),
+          h('text', { class: 'pc-id', x: x + box.w - 10, y: y + 19, 'text-anchor': 'end' }, tag(n)));
         const ix = x + (box.w - i.lay.w) / 2, iy = y + HEAD;
         const st = status.inner[n.id] || { states: {}, path: [] };
         g.children.push(...drawEdges(i.flow, i.lay, ix, iy, innerTaken(st), n.id + '/'));
         for (const c of i.flow.nodes) g.children.push(drawLeaf(c, i.lay.at.get(c.id), ix, iy, st.states[c.id], n.id + '/'));
-      } else if (f && (!f.flow || collapsed.has(n.id))) {
-        g.children.push(h('text', { class: 'pc-note', x: x + 12, y: y + 36 }, f.missing ? 'agent file missing' : cut(f.description || 'steps in text, no flowchart', box.w - 22)));
+      } else {
+        g.children.push(
+          h('text', { class: 'pc-agent', x: x + box.w / 2, y: y + 20, 'text-anchor': 'middle' }, cut(name(n), box.w - 24)),
+          h('text', { class: f && f.missing ? 'pc-note' : 'pc-id', x: x + box.w / 2, y: y + 36, 'text-anchor': 'middle' }, cut(sub(n), box.w - 20)));
       }
       parts.push(g);
     }
@@ -423,7 +430,7 @@
         const f = model.flows[n.id] || {};
         const st = status.inner[n.id];
         return {
-          id: n.id, agent: n.detail, state: status.nodes[n.id] || null,
+          id: n.id, agent: n.detail, title: f.title || null, state: status.nodes[n.id] || null,
           next: model.dag.edges.filter(e => e.from === n.id).map(e => e.to),
           chart: f.flow ? {
             steps: f.flow.nodes.map(c => ({ id: c.id, type: c.type, text: c.detail, state: st && st.states[c.id] || null })),
