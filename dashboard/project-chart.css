@@ -24,10 +24,15 @@
 .project-chart .pc-t-code rect { fill: #f4f4f6; stroke: #6c6f7d; }
 .project-chart .pc-t-contract rect { fill: #fbf3ff; stroke: #9a5cc2; }
 .project-chart .pc-c-exception rect, .project-chart .pc-c-exception polygon { fill: #fff5f4; stroke: #c0392b; }
-.project-chart .pc-c-jelFailed rect, .project-chart .pc-c-jelFailed polygon, .project-chart .jel-failed rect { fill: #fff1f0; stroke: #c0392b; stroke-width: 2; }
-.project-chart .pc-c-jelRetry rect, .project-chart .jel-retry rect { fill: #fff8e6; stroke: #d97706; stroke-width: 2; }
-.project-chart .pc-c-jelTroubleshooter rect, .project-chart .jel-troubleshooter rect { fill: #f6f1ff; stroke: #7c3aed; stroke-width: 2; }
-.project-chart .pc-c-jelReviewer rect, .project-chart .jel-review rect { fill: #eefaf3; stroke: #1f7a4d; stroke-width: 2; }
+/* JEL colours, the same as the console used with Mermaid. */
+.project-chart .pc-c-jelFailed rect, .project-chart .pc-c-jelFailed polygon, .project-chart .jel-failed rect, .project-chart .jel-failed polygon { fill: #fee2e2; stroke: #b91c1c; stroke-width: 2; }
+.project-chart .jel-failed text { fill: #991b1b; }
+.project-chart .pc-c-jelRetry rect, .project-chart .jel-retry rect, .project-chart .jel-retry polygon { fill: #ede9fe; stroke: #7c3aed; stroke-width: 2; }
+.project-chart .jel-retry text { fill: #5b21b6; }
+.project-chart .pc-c-jelTroubleshooter rect, .project-chart .jel-troubleshooter rect, .project-chart .jel-troubleshooter polygon { fill: #fef3c7; stroke: #b45309; stroke-width: 2; }
+.project-chart .jel-troubleshooter text { fill: #92400e; }
+.project-chart .pc-c-jelReviewer rect, .project-chart .jel-review rect, .project-chart .jel-review polygon { fill: #dbeafe; stroke: #2563eb; stroke-width: 2; }
+.project-chart .jel-review text { fill: #1e40af; }
 .project-chart .pc-link rect, .project-chart .pc-link polygon { stroke-width: 2; }
 .project-chart .pc-link text { fill: #2367b1; }
 .project-chart .drillable, .project-chart .jel-inspectable { cursor: pointer; }
