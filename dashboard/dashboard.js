@@ -50,6 +50,7 @@ const jobsFeedback=document.querySelector('#jobs-feedback');
 const jobReportButton=document.querySelector('#job-report-open');
 const jobObjectiveButton=document.querySelector('#job-objective-open');
 const jobJelButton=document.querySelector('#job-jel-open');
+const jobWorkflowButton=document.querySelector('#job-workflow-open');
 const mobileJobsBack=document.querySelector('#mobile-jobs-back');
 const mobileJobs=window.matchMedia('(max-width:650px)');
 const jobDetail=document.querySelector('#job-detail');
@@ -344,7 +345,7 @@ function jobStateField(job){const box=element('div','detail-group');box.append(e
 const TASK_STATES=['DRAFT','QUEUED','RUNNING','AWAITING_DECISION','BLOCKED','SUCCEEDED','FAILED','CANCELLED'];
 async function setTaskState(task,state,select){const job=selected();if(!job||state===task.state)return;select.disabled=true;try{const params=new URLSearchParams({id:job.id,task:task.id,state,repo:job.repository});const response=await dashboardWrite(RELAY_PREFIX+'/api/task-state?'+params.toString(),{method:'POST'});if(!response.ok)throw new Error(response.status+' '+response.statusText);const updated=await response.json();const index=jobs.findIndex(candidate=>jobSelectionKey(candidate)===jobSelectionKey(job));if(index>=0)jobs[index]=updated;else jobs.push(updated);renderAll();void loadEventHistory();}catch(error){select.title='Set task state: '+error.message;select.value=task.state;}finally{select.disabled=false;}}
 function taskStateField(task){const box=element('div','detail-group');box.append(element('p','detail-label',text('State')));const select=document.createElement('select');select.className='job-filter task-state-select';select.setAttribute('aria-label','Task state');for(const state of TASK_STATES)select.append(new Option(state,state));select.value=task.state;select.addEventListener('change',()=>void setTaskState(task,select.value,select));box.append(select);return box;}
-function iconSvg(name){const paths={close:'M5 5l14 14M19 5 5 19',detail:'M7 3h7l4 4v14H7zM14 3v5h4M10 12h5m-5 4h5',report:'M7 3h7l4 4v14H7zM14 3v5h4M10 17v-3m3 3v-5m3 5v-2',jel:'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4'};const ns='http://www.w3.org/2000/svg';const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const path=document.createElementNS(ns,'path');path.setAttribute('d',paths[name]);svg.append(path);return svg;}
+function iconSvg(name){const paths={close:'M5 5l14 14M19 5 5 19',detail:'M7 3h7l4 4v14H7zM14 3v5h4M10 12h5m-5 4h5',report:'M7 3h7l4 4v14H7zM14 3v5h4M10 17v-3m3 3v-5m3 5v-2',jel:'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',workflow:'M3 4h6v5H3zM15 4h6v5h-6zM9 15h6v5H9zM9 6.5h6M6 9v3.5h6V15M18 9v3.5h-6'};const ns='http://www.w3.org/2000/svg';const svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const path=document.createElementNS(ns,'path');path.setAttribute('d',paths[name]);svg.append(path);return svg;}
 // Content-only dialogs: durable Job/Task intent, original inputs and actual review feedback.
 // No lifecycle state, transport details, or raw runtime diagnostics belong here.
 const detailMarkdownRenderer=typeof window.markdownit==='function'?window.markdownit({html:false,linkify:false,breaks:true}):null;
@@ -565,6 +566,7 @@ function detailAction(icon,label,handler){return configureDetailAction(element('
 configureDetailAction(jobReportButton,'report','Job report',()=>{const job=selected();if(job)void openExecutionReport(job,null);});
 configureDetailAction(jobObjectiveButton,'detail','Job objective',openJobDetails);
 configureDetailAction(jobJelButton,'jel','Job execution lifecycle',()=>{const job=selected();if(job)void openJelChart(job);});
+configureDetailAction(jobWorkflowButton,'workflow','Workflow chart',()=>{const job=selected();if(job)openJobChart(job);});
 function renderTaskDetail(task){
   taskDetailRoot.replaceChildren();if(!task){taskDetailRoot.append(element('p','empty',text('Select a task to inspect execution details.')));return;}
   const head=element('div','task-detail-head');const title=element('h4','task-detail-title',text(task.title||'Task '+task.id));title.title=title.textContent;title.setAttribute('aria-label',title.textContent);
@@ -572,7 +574,7 @@ function renderTaskDetail(task){
   const routing=task.routing||{};const groups=element('div','detail-groups');groups.append(field('Kind',task.kind||'work'),taskStateField(task),...(task.state==='FAILED'&&task.resolution?.state?[field('Resolution state',task.resolution.state),field('Resolution path',task.resolution.path||'—'),field('Resolution target',task.resolution.targetTaskId||'—')]:[]),field('Project / agent',value(task.projectName)+' / '+value(task.agentName)),field('Parent task',task.parentTaskId||'root'),...(task.resolutionClassification?[field('Resolution classification',task.resolutionClassification.kind),field('Resolution target',task.resolutionClassification.targetTaskId),field('Resolution evidence',task.resolutionClassification.evidence),field('Resolution reason',task.resolutionClassification.reason)]:[]),field('Adapter',task.adapter),field('Provider / model',value(routing.provider)+' / '+value(routing.model)),field('Reasoning / profile',value(routing.reasoning||routing.profile)),field('Attempt',attemptBudget(task)),field('Dependencies',Array.isArray(task.dependencies)&&task.dependencies.length?task.dependencies.join(', '):'none'),chatField(task));
   if(task.reviewHeadSha&&job)groups.append(commitField('HEAD commit',job,task.reviewHeadSha));const graph=agentGraphField(task);if(graph)groups.append(graph);if(task.plannerResult)groups.append(field('Objective status',task.plannerResult.objective_status),markdownField('Assessment',task.plannerResult.assessment));if(task.error)groups.append(field('Error',task.error));taskDetailRoot.append(groups);
 }
-function reviewStatus(job){const review=job?.review;if(!review)return 'Not started';if(review.outcome==='approved'&&review.headSha===job.headSha)return 'MERGE READY · approved';const stale=Array.isArray(job?.tasks)&&job.tasks.some(task=>['reviewer','job-acceptance-reviewer'].includes(task.agentName)&&task.reviewHeadSha&&job.headSha&&task.reviewHeadSha!==job.headSha);if(stale)return 'STALE · awaiting review';return String(review.outcome||'pending').replace('_',' ').toUpperCase();}function renderSelectedJob(){jobDetail.replaceChildren();const job=selected();if(!job){selectedJobTitle.textContent='';selectedJobTitle.removeAttribute('title');selectedJobTitle.removeAttribute('aria-label');jobJelButton.disabled=jobReportButton.disabled=jobObjectiveButton.disabled=true;jobDetail.append(element('div','empty',text('No durable jobs discovered.')));buildTree([]);renderTaskDetail(null);return;}selectedJobTitle.textContent=value(job.title||job.id);selectedJobTitle.title=selectedJobTitle.textContent;selectedJobTitle.setAttribute('aria-label',selectedJobTitle.textContent);jobJelButton.disabled=jobReportButton.disabled=jobObjectiveButton.disabled=false;if(jobSelectionKey(job)!==selectedJob){selectedJob=jobSelectionKey(job);selectedTaskId=null;eventTaskId=null;clearEvents();rememberSelection();}const summary=element('div','job-summary');summary.append(jobStateField(job),field('Runtime status',job.runtimeStatus||'IDLE'),field('Review',job.reviewEnabled===false?'Not required':reviewStatus(job)),field('Repository',job.repository||'—'));jobDetail.append(summary);renderJobChart(job);const selectedTask=(job.tasks||[]).find(task=>task.id===selectedTaskId)||null;if(selectedTaskId&&!selectedTask){selectedTaskId=null;eventTaskId=null;clearEvents();rememberSelection();}buildTree(job.tasks||[]);renderTaskDetail(selectedTask);renderEventScope();}function renderAll(){jobs.sort(compareJobs);syncFilters();renderJobList();renderSelectedJob();syncEventOutputLinks();syncMobileJobsView();}
+function reviewStatus(job){const review=job?.review;if(!review)return 'Not started';if(review.outcome==='approved'&&review.headSha===job.headSha)return 'MERGE READY · approved';const stale=Array.isArray(job?.tasks)&&job.tasks.some(task=>['reviewer','job-acceptance-reviewer'].includes(task.agentName)&&task.reviewHeadSha&&job.headSha&&task.reviewHeadSha!==job.headSha);if(stale)return 'STALE · awaiting review';return String(review.outcome||'pending').replace('_',' ').toUpperCase();}function renderSelectedJob(){jobDetail.replaceChildren();const job=selected();if(!job){selectedJobTitle.textContent='';selectedJobTitle.removeAttribute('title');selectedJobTitle.removeAttribute('aria-label');jobJelButton.disabled=jobWorkflowButton.disabled=jobReportButton.disabled=jobObjectiveButton.disabled=true;jobDetail.append(element('div','empty',text('No durable jobs discovered.')));buildTree([]);renderTaskDetail(null);return;}selectedJobTitle.textContent=value(job.title||job.id);selectedJobTitle.title=selectedJobTitle.textContent;selectedJobTitle.setAttribute('aria-label',selectedJobTitle.textContent);jobJelButton.disabled=jobReportButton.disabled=jobObjectiveButton.disabled=false;jobWorkflowButton.disabled=!jobChartCoordinator(job);if(jobSelectionKey(job)!==selectedJob){selectedJob=jobSelectionKey(job);selectedTaskId=null;eventTaskId=null;clearEvents();rememberSelection();}const summary=element('div','job-summary');summary.append(jobStateField(job),field('Runtime status',job.runtimeStatus||'IDLE'),field('Review',job.reviewEnabled===false?'Not required':reviewStatus(job)),field('Repository',job.repository||'—'));jobDetail.append(summary);renderJobChart(job);const selectedTask=(job.tasks||[]).find(task=>task.id===selectedTaskId)||null;if(selectedTaskId&&!selectedTask){selectedTaskId=null;eventTaskId=null;clearEvents();rememberSelection();}buildTree(job.tasks||[]);renderTaskDetail(selectedTask);renderEventScope();}function renderAll(){jobs.sort(compareJobs);syncFilters();renderJobList();renderSelectedJob();syncEventOutputLinks();syncMobileJobsView();}
 function isCompleteUnmerged(job){return job.runtimeStatus==='MERGE_PENDING';}
 function compareJobs(a,b){const lifecycleGroup=job=>job.state==='COMPLETED'||job.state==='CANCELLED'?1:0;const timestamp=job=>{const updated=Date.parse(job.updatedAt||'');if(Number.isFinite(updated))return updated;const created=Date.parse(job.createdAt||'');return Number.isFinite(created)?created:0;};return lifecycleGroup(a)-lifecycleGroup(b)||timestamp(b)-timestamp(a)||String(a.repository||'').localeCompare(String(b.repository||''))||String(a.id||'').localeCompare(String(b.id||''));}
 async function loadJSON(url){
@@ -955,17 +957,17 @@ async function loadJobChart(job){
 setInterval(()=>{const job=selected();if(!document.hidden&&jobChartPanel&&!jobChartPanel.hidden&&job&&jobChartCoordinator(job))void loadJobChart(job);},10000);
 function renderJobChart(job){
   const chart=globalThis.ProjectChart;
-  if(!jobChartPanel||!chart||!job||!jobChartCoordinator(job)){if(jobChartPanel){jobChartPanel.hidden=true;jobChartPanel.replaceChildren();}return;}
+  // The chart lives in the graph viewer popup opened from the Workflow icon; draw only while it is open.
+  if(!jobChartPanel||graphViewerContent!==jobChartPanel)return;
+  const head=element('div','job-chart-head');head.append(element('h3','section-title',text('Workflow chart')));
+  if(!chart||!job||!jobChartCoordinator(job)){jobChartPanel.replaceChildren(head,element('p','subtle',text('This Job has no workflow chart.')));return;}
   const key=jobSelectionKey(job);const entry=jobChartCache.get(key);
   const stale=!entry||(!entry.loading&&(entry.updatedAt!==job.updatedAt||Date.now()-entry.at>15000));
   if(stale)void loadJobChart(job);
-  jobChartPanel.hidden=false;
-  const scroller=jobChartPanel.querySelector('.project-chart-scroll');const keep=scroller&&jobChartPanel.dataset.job===key?[scroller.scrollLeft,scroller.scrollTop]:null;
   jobChartPanel.dataset.job=key;
-  const head=element('div','job-chart-head');head.append(element('h3','section-title',text('Workflow chart')));
   if(!entry?.data){jobChartPanel.replaceChildren(head,element('p','subtle',text(entry?.error?'Chart unavailable: '+entry.error:'Loading chart…')));return;}
   const data=entry.data;
-  if(!data.graph){jobChartPanel.hidden=true;jobChartPanel.replaceChildren();return;}
+  if(!data.graph){jobChartPanel.replaceChildren(head,element('p','subtle',text('This Job has no workflow chart.')));return;}
   const agents={};for(const [name,markdown] of Object.entries(data.agents||{}))if(typeof markdown==='string')agents[name]=markdown;
   const model=chart.compose(data.graph,agents);
   // An Agent Coordinator Job has no Task per node: its progress file gives each node's state.
@@ -981,9 +983,17 @@ function renderJobChart(job){
   const summary=element('p','subtle job-chart-summary',text((data.progress?'Agent coordinator · ':'')+model.dag.nodes.length+' stages · '+Object.entries(counts).map(([k,v])=>v+' '+k).join(', ')+(current.length?' · now: '+current.join(', '):'')));
   const legend=element('p','project-chart-legend');for(const [cls,label] of [['l-done','done'],['l-running','running'],['l-waiting','waiting on you'],['l-action','action'],['l-model','model'],['l-gate','gate'],['l-choice','choice'],['l-guard','guard']]){const item=element('span',cls,text(label));legend.append(item);}
   const svg=chart.toDom(chart.render(model,{status,collapsed}),document);
-  svg.addEventListener('click',event=>{const group=event.target.closest('[data-dag-node]');if(!group)return;const node=group.getAttribute('data-dag-node');const task=(job.tasks||[]).filter(t=>(typeof t.dagNode==='string'?t.dagNode:t.dagNode?.nodeId)===node).at(-1)||(data.progress?(job.tasks||[]).filter(t=>t.dagNode).at(-1):null);if(!task)return;selectedTaskId=task.id;eventTaskId=task.id;rememberSelection();clearEvents();renderAll();void loadEventHistory();});
+  svg.addEventListener('click',event=>{const group=event.target.closest('[data-dag-node]');if(!group)return;const node=group.getAttribute('data-dag-node');const task=(job.tasks||[]).filter(t=>(typeof t.dagNode==='string'?t.dagNode:t.dagNode?.nodeId)===node).at(-1)||(data.progress?(job.tasks||[]).filter(t=>t.dagNode).at(-1):null);if(!task)return;inspectJelTask(task.id,job);});
   const box=element('div','project-chart-scroll');box.append(svg);
   const problems=[...model.dag.problems.map(p=>p.text),...(data.graphError?[data.graphError]:[]),...Object.entries(model.flows).filter(([,f])=>f.missing).map(([id,f])=>id+': agent '+f.agent+' not found')];
   jobChartPanel.replaceChildren(head,summary,legend,box,...(problems.length?[element('p','subtle',text(problems.join(' · ')))]:[]));
-  if(keep){box.scrollLeft=keep[0];box.scrollTop=keep[1];}
+  // Keep the viewer's zoom across the 10-second refresh; fit once when the chart first arrives.
+  if(jobChartPanel.dataset.fit==='1'){delete jobChartPanel.dataset.fit;fitGraphViewer();}else setGraphZoom(graphZoom,false);
+}
+function openJobChart(job){
+  if(!jobChartPanel||!jobChartCoordinator(job))return;
+  jobChartPanel.dataset.fit='1';
+  jobChartPanel.replaceChildren(element('p','subtle',text('Loading chart…')));
+  showGraphViewer(jobChartPanel,'Workflow · '+value(job.repository)+'/'+value(job.id));
+  renderJobChart(job);
 }
