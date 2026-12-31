@@ -945,6 +945,8 @@ setInterval(()=>{
 const jobChartPanel=document.querySelector('#job-chart');
 const jobChartCache=new Map();
 let jobChartCollapseDone=false;
+// Off: the main DAG alone. On: each stage drawn with its agent's own chart. Remembered per browser.
+let jobChartAgentCharts=(()=>{try{return localStorage.getItem('relay.jobChart.agentCharts')==='1';}catch{return false;}})();
 function jobChartCoordinator(job){return (job?.tasks||[]).find(task=>typeof task.agentGraph==='string'&&task.agentGraph.trim())||null;}
 async function loadJobChart(job){
   const key=jobSelectionKey(job);const entry=jobChartCache.get(key)||{};
@@ -974,10 +976,17 @@ function renderJobChart(job){
   const PROGRESS_STATE={done:'COMPLETED',running:'RUNNING',failed:'FAILED',skipped:'CANCELLED',pending:'PENDING'};
   const nodeTasks=data.progress&&typeof data.progress==='object'?Object.entries(data.progress).map(([id,state])=>({dagNode:id,state:PROGRESS_STATE[state]||'PENDING'})):(job.tasks||[]);
   const status=chart.jobStatus(model.dag,nodeTasks,data.steps||{});
-  const collapsed=new Set(jobChartCollapseDone?model.dag.nodes.filter(n=>['done','skipped'].includes(status.nodes[n.id])).map(n=>n.id):[]);
+  const hasAgentCharts=model.dag.nodes.some(n=>model.flows[n.id]?.flow);
+  const full=jobChartAgentCharts&&hasAgentCharts;
+  const collapsed=new Set(!full?model.dag.nodes.map(n=>n.id):jobChartCollapseDone?model.dag.nodes.filter(n=>['done','skipped'].includes(status.nodes[n.id])).map(n=>n.id):[]);
+  const fullLabel=element('label','job-chart-full');const fullBox=document.createElement('input');fullBox.type='checkbox';fullBox.id='job-chart-agent-charts';
+  fullBox.checked=full;fullBox.disabled=!hasAgentCharts;fullLabel.title=hasAgentCharts?'Draw each stage with its agent\'s own chart':'No agent in this workflow has its own chart';
+  fullBox.addEventListener('change',()=>{jobChartAgentCharts=fullBox.checked;try{localStorage.setItem('relay.jobChart.agentCharts',jobChartAgentCharts?'1':'0');}catch{}jobChartPanel.dataset.fit='1';renderJobChart(selected());});
+  fullLabel.append(fullBox,text(' Full workflow with agent charts'));
   const toggle=document.createElement('button');toggle.type='button';toggle.className='refresh-button';toggle.textContent=jobChartCollapseDone?'Expand finished stages':'Collapse finished stages';toggle.setAttribute('aria-pressed',String(jobChartCollapseDone));
   toggle.addEventListener('click',()=>{jobChartCollapseDone=!jobChartCollapseDone;renderJobChart(selected());});
-  head.append(toggle);
+  toggle.disabled=!full;
+  const controls=element('div','job-chart-controls');controls.append(fullLabel,toggle);head.append(controls);
   const counts={};for(const s of Object.values(status.nodes))counts[s]=(counts[s]||0)+1;
   const current=model.dag.nodes.filter(n=>['running','waiting','blocked','failed'].includes(status.nodes[n.id])).map(n=>{const inner=status.inner[n.id];const step=inner?.path?.[inner.path.length-1];const stepState=step&&inner.states?.[step];return (model.flows[n.id]?.title||n.id)+' ('+status.nodes[n.id]+(step?' at '+step+(stepState==='waiting'&&status.nodes[n.id]!=='waiting'?', waiting on you':stepState==='failed'&&status.nodes[n.id]!=='failed'?', failed':''):'')+')';});
   const summary=element('p','subtle job-chart-summary',text((data.progress?'Agent coordinator · ':'')+model.dag.nodes.length+' stages · '+Object.entries(counts).map(([k,v])=>v+' '+k).join(', ')+(current.length?' · now: '+current.join(', '):'')));
